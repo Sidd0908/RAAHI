@@ -36,7 +36,7 @@ Conventions: ISO 8601 timestamps with the Asia/Kolkata offset; station codes as 
 
 ### RiskAssessment (Person 1, draft)
 
-Returned by `assess_transfer()` in `backend/raahi/intelligence/risk.py`. A full example is in [`reports/risk_samples.md`](reports/risk_samples.md).
+Returned by `assess_transfer()` in `backend/raahi/intelligence/risk.py`. A full example is in [`reports/risk_samples.md`](reports/risk_samples.md). Twelve fixtures with their inputs (for the UI and the evaluator to build against) are in [`data/samples/risk_assessments.json`](../data/samples/risk_assessments.json); a test checks they match this table field for field.
 
 | Field | Type | Meaning |
 |---|---|---|
