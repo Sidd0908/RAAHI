@@ -1,0 +1,128 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  RAAHI Phase 1 AWS hello-world (Person 1). EventBridge schedule and an HTTP API invoke
+  the evaluate_trips Lambda, which writes to DynamoDB and sends one SNS test email a day.
+  Table keys follow roadmap v3 section 5. Deploy with infra/README.md.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, demo]
+  AlertEmail:
+    Type: String
+    Description: Address that receives alert emails. AWS sends a confirmation link first.
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+  ScheduleState:
+    Type: String
+    Default: ENABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Turn the 15-minute EventBridge tick on or off.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        TRIPS_TABLE: !Ref FogTripsTable
+        STATUS_TABLE: !Ref FogStatusEventsTable
+        ALERTS_TABLE: !Ref FogAlertsTable
+        ALERT_TOPIC_ARN: !Ref FogAlertTopic
+        LOG_LEVEL: INFO
+
+Resources:
+  FogTripsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub raahi-${Stage}-FogTrips
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: trip_id, AttributeType: S }
+        - { AttributeName: status, AttributeType: S }
+      KeySchema:
+        - { AttributeName: trip_id, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: status-index
+          KeySchema:
+            - { AttributeName: status, KeyType: HASH }
+            - { AttributeName: trip_id, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
+  FogStatusEventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub raahi-${Stage}-FogStatusEvents
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: series_key, AttributeType: S }
+        - { AttributeName: reported_at, AttributeType: S }
+      KeySchema:
+        - { AttributeName: series_key, KeyType: HASH }
+        - { AttributeName: reported_at, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
+  FogAlertsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub raahi-${Stage}-FogAlerts
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: trip_id, AttributeType: S }
+        - { AttributeName: sent_at, AttributeType: S }
+      KeySchema:
+        - { AttributeName: trip_id, KeyType: HASH }
+        - { AttributeName: sent_at, KeyType: RANGE }
+
+  FogAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub raahi-${Stage}-alerts
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  EvaluateTripsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub raahi-${Stage}-evaluate-trips
+      CodeUri: ../backend/
+      Handler: handlers.evaluate_trips.handler
+      Description: Phase 1 hello-world; becomes the trip evaluation loop in Phase 2-3.
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref FogTripsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref FogStatusEventsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref FogAlertsTable }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt FogAlertTopic.TopicName }
+      Events:
+        Tick:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            State: !Ref ScheduleState
+        Health:
+          Type: HttpApi
+          Properties:
+            Path: /health
+            Method: GET
+
+  EvaluateTripsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/raahi-${Stage}-evaluate-trips
+      RetentionInDays: 14
+
+Outputs:
+  HealthUrl:
+    Description: GET this URL to check the API Gateway -> Lambda path.
+    Value: !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com/health
+  AlertTopicArn:
+    Value: !Ref FogAlertTopic
+  FunctionName:
+    Value: !Ref EvaluateTripsFunction
+  AlertsTable:
+    Value: !Ref FogAlertsTable
