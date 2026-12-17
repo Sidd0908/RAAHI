@@ -1,0 +1,388 @@
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { vi } from "vitest";
+import App from "./App";
+import type { HealthResponse, SimulateResponse, TripResponse } from "./types";
+
+const HEALTH_OK: HealthResponse = {
+  status: "ok",
+  service: "raahi-person2-api",
+  time: "2026-12-18T10:00:00+05:30",
+  timetable: {
+    available: true,
+    source: "train_routes_Sep2024.csv",
+    train_count: 3892,
+    station_count: 4735,
+  },
+  intelligence: {
+    compiled_distributions_available: false,
+    compiled_dir: null,
+  },
+  active_trips: 0,
+};
+
+const SAMPLE_TRIP: TripResponse = {
+  trip_id: "trip-demo1",
+  created_at: "2026-12-18T10:01:00+05:30",
+  email: null,
+  evaluated_at: "2026-12-19T22:00:00+05:30",
+  itinerary: {
+    travel_date: "2026-12-18",
+    leg_a: {
+      train_number: "13009",
+      train_name: "Doon Express",
+      series_key: "13009#2026-12-18",
+      origin_station: "HWH",
+      origin_name: "Howrah",
+      destination_station: "BE",
+      destination_name: "Bareilly",
+      origin_travel_date: "2026-12-18",
+      scheduled_departure: "2026-12-18T20:25:00+05:30",
+      scheduled_arrival: "2026-12-19T22:18:00+05:30",
+      duration_min: 1553,
+      origin_stop_seq: 1,
+      destination_stop_seq: 57,
+      distance_km: 1215,
+    },
+    leg_b: {
+      train_number: "14205",
+      train_name: "Ayodhya Express",
+      series_key: "14205#2026-12-19",
+      origin_station: "BE",
+      origin_name: "Bareilly",
+      destination_station: "DLI",
+      destination_name: "Delhi",
+      origin_travel_date: "2026-12-19",
+      scheduled_departure: "2026-12-19T23:36:00+05:30",
+      scheduled_arrival: "2026-12-20T04:20:00+05:30",
+      duration_min: 284,
+      origin_stop_seq: 6,
+      destination_stop_seq: 11,
+      distance_km: 244,
+    },
+    transfer: {
+      transfer_id: "xfer-trip-demo1",
+      station_code: "BE",
+      station_name: "Bareilly",
+      arriving_train: "13009",
+      departing_train: "14205",
+      scheduled_arrival: "2026-12-19T22:18:00+05:30",
+      scheduled_departure: "2026-12-19T23:36:00+05:30",
+      transfer_duration_min: 78,
+      transfer_type: "different_platform",
+      buffer_profile: { min: 15, typical: 25, max: 35 },
+    },
+    total_duration_min: 1915,
+  },
+  latest_status: null,
+  data_age_min: null,
+  expected_arrival: "2026-12-19T22:18:00+05:30",
+  risk_status: "unavailable",
+  risk_unavailable_reason: "Person 1 compiled delay distributions are not present.",
+  risk_assessment: null,
+  next_services: [
+    {
+      train_number: "19408",
+      train_name: "Bsb Sbib Express",
+      departure_station: "BE",
+      arrival_station: "DLI",
+      arrival_station_name: "Delhi",
+      departure: "2026-12-20T01:15:00+05:30",
+      arrival: "2026-12-20T06:05:00+05:30",
+      duration_min: 290,
+      wait_min: 177,
+    },
+  ],
+  next_services_message: "Found 1 feasible onward service(s).",
+  decision_deadline: "2026-12-20T01:00:00+05:30",
+  decision_deadline_assumption: "Departure minus 15 min minimum buffer.",
+  simulator: {
+    mode: "normal",
+    last_station: "HWH",
+    latest_delay_min: 0,
+    latest_reported_at: null,
+    tick_count: 0,
+    emitted_count: 0,
+    latest_event: null,
+    disruption_events: [],
+  },
+  evaluation_meta: {
+    evaluation_count: 0,
+    last_evaluated_at: null,
+    last_evaluation_trigger: null,
+  },
+  alerts: [],
+};
+
+describe("RAAHI Web App", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows empty state and validates client-side station conflict", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(HEALTH_OK), { status: 200 })),
+    );
+
+    render(<App />);
+    expect(await screen.findByText(/3892 trains ready/i)).toBeInTheDocument();
+    expect(screen.getByText(/No Journey Selected/i)).toBeInTheDocument();
+
+    const originInput = screen.getByLabelText(/Origin Station Code/i);
+    fireEvent.change(originInput, { target: { value: "BE" } });
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Origin station and Transfer station must be different/i,
+    );
+  });
+
+  it("creates a journey, displays unavailable risk honestly, and updates simulated stale status", async () => {
+    const simResponse: SimulateResponse = {
+      simulation: {
+        mode: "jump",
+        emitted: true,
+        status_event: {
+          series_key: "13009#2026-12-18",
+          delay_min: 45,
+          last_station: "LKO",
+          reported_at: "2026-12-19T18:30:00+05:30",
+          received_at: "2026-12-19T18:30:01+05:30",
+          source: "simulated",
+        },
+        disruption_event: null,
+        data_age_min: 42,
+        note: "Emitted simulated status (jump): 45 min delay at LKO.",
+      },
+      trip: {
+        ...SAMPLE_TRIP,
+        latest_status: {
+          series_key: "13009#2026-12-18",
+          delay_min: 45,
+          last_station: "LKO",
+          reported_at: "2026-12-19T18:30:00+05:30",
+          received_at: "2026-12-19T18:30:01+05:30",
+          source: "simulated",
+        },
+        data_age_min: 42,
+      },
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/health")) {
+        return new Response(JSON.stringify(HEALTH_OK), { status: 200 });
+      }
+      if (url.endsWith("/api/trips")) {
+        return new Response(JSON.stringify(SAMPLE_TRIP), { status: 201 });
+      }
+      if (url.endsWith("/simulate")) {
+        return new Response(JSON.stringify(simResponse), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "NOT_FOUND" }), { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+
+    expect(await screen.findByText(/Journey HWH → BE → DLI/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Person 1 compiled delay distributions are not present/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/2026-12-20 01:00 IST/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Inject Delay Spike/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/SIMULATED DATA/i)).toBeInTheDocument();
+      expect(screen.getByText(/STALE FEED \(42 min old\)/i)).toBeInTheDocument();
+    });
+  });
+
+  it("shows API error banner and unavailable timetable state cleanly", async () => {
+    const degradedHealth: HealthResponse = {
+      ...HEALTH_OK,
+      status: "degraded",
+      timetable: { ...HEALTH_OK.timetable, available: false, train_count: 0 },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(degradedHealth), { status: 200 })),
+    );
+
+    render(<App />);
+    expect(
+      await screen.findByText(/Timetable dataset is currently unavailable/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Validate & Track Journey/i }),
+    ).toBeDisabled();
+  });
+
+  it("shows loading state and backend API validation error on trip submit failure", async () => {
+    let resolveTrip!: (res: Response) => void;
+    const tripPromise = new Promise<Response>((resolve) => {
+      resolveTrip = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return Promise.resolve(new Response(JSON.stringify(HEALTH_OK), { status: 200 }));
+        }
+        return tripPromise;
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+    expect(
+      await screen.findByText(/Validating both legs against the railway timetable/i),
+    ).toBeInTheDocument();
+
+    resolveTrip(
+      new Response(
+        JSON.stringify({ error: "TRAIN_NOT_FOUND", message: "Train A does not exist" }),
+        { status: 422 },
+      ),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /TRAIN_NOT_FOUND: Train A does not exist/i,
+    );
+  });
+
+  it("resets SimulatorPanel state when a new trip is created", async () => {
+    const trip1 = { ...SAMPLE_TRIP, trip_id: "trip-one" };
+    const trip2 = { ...SAMPLE_TRIP, trip_id: "trip-two" };
+    const simResponse: SimulateResponse = {
+      simulation: {
+        mode: "jump",
+        emitted: true,
+        status_event: {
+          series_key: "13009#2026-12-18",
+          delay_min: 45,
+          last_station: "HWH",
+          reported_at: "2026-12-19T19:33:00+05:30",
+          received_at: "2026-12-19T19:33:01+05:30",
+          source: "simulated",
+        },
+        disruption_event: null,
+        data_age_min: 0,
+        note: "Emitted simulated status (jump): 45 min delay at HWH.",
+      },
+      trip: {
+        ...trip1,
+        evaluated_at: "2026-12-19T19:33:00+05:30",
+        simulator: { ...trip1.simulator, tick_count: 1, emitted_count: 1 },
+      },
+    };
+
+    let createCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return new Response(JSON.stringify(HEALTH_OK), { status: 200 });
+        }
+        if (url.endsWith("/api/trips")) {
+          createCount += 1;
+          return new Response(JSON.stringify(createCount === 1 ? trip1 : trip2), {
+            status: 201,
+          });
+        }
+        if (url.endsWith("/simulate")) {
+          return new Response(JSON.stringify(simResponse), { status: 200 });
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+    await screen.findByText(/Trip ID: trip-one/i);
+
+    const delayInput = screen.getByLabelText(/Injected Delay Delta/i) as HTMLInputElement;
+    fireEvent.change(delayInput, { target: { value: "75" } });
+    fireEvent.click(screen.getByRole("button", { name: /Inject Delay Spike/i }));
+    await screen.findByText(/Emitted simulated status \(jump\)/i);
+    expect(screen.getByRole("button", { name: /Run Jump Tick/i })).toHaveClass("btn-primary");
+
+    // Submit a second trip: SimulatorPanel state, delay input, mode, clock, & note must reset cleanly.
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+    await screen.findByText(/Trip ID: trip-two/i);
+    expect(
+      screen.queryByText(/Emitted simulated status \(jump\)/i),
+    ).not.toBeInTheDocument();
+    expect((screen.getByLabelText(/Injected Delay Delta/i) as HTMLInputElement).value).toBe("45");
+    expect(screen.getByRole("button", { name: /Run Normal Tick/i })).toHaveClass("btn-primary");
+  });
+
+  it("fills target station input on search result click and shows search errors", async () => {
+    let shouldFail = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return new Response(JSON.stringify(HEALTH_OK), { status: 200 });
+        }
+        if (url.includes("/api/stations")) {
+          if (shouldFail) {
+            throw new Error("Station API unreachable");
+          }
+          return new Response(
+            JSON.stringify({
+              stations: [
+                {
+                  station_code: "LKO",
+                  station_name: "Lucknow",
+                  alternate_names: [],
+                  zone: "NR",
+                  train_count: 296,
+                  ambiguous_name: true,
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+
+    fireEvent.change(screen.getByLabelText(/Apply station selection to/i), {
+      target: { value: "transfer" },
+    });
+    fireEvent.change(screen.getByLabelText(/Lookup station code/i), {
+      target: { value: "Lucknow" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Search Stations/i }));
+
+    const resultBtn = await screen.findByRole("button", { name: /LKO — Lucknow/i });
+    fireEvent.click(resultBtn);
+    expect(
+      (screen.getByLabelText(/Transfer Station Code/i) as HTMLInputElement).value,
+    ).toBe("LKO");
+
+    shouldFail = true;
+    fireEvent.click(screen.getByRole("button", { name: /Search Stations/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Station API unreachable/i,
+    );
+  });
+});
