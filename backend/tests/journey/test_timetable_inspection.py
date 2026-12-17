@@ -198,6 +198,75 @@ class TimetableInspectionTests(unittest.TestCase):
             self.assertEqual(report.total_rows, 1)
             self.assertEqual(report.non_1_start_serial_trains, ["99999"])
 
+    def test_duplicate_station_with_time_inversion_avoids_false_rollover(self) -> None:
+        # Modeled on 17029: duplicate HG row at 94km carries 10:58 PM before 09:49 PM TKWD.
+        rows = [
+            {
+                "stnSerialNumber": "10",
+                "trainNumber": "17029",
+                "trainName": "Test Loop",
+                "station_code": "SLGE",
+                "station_name": "Sulerjavalge",
+                "distance": "81",
+                "arrivalTime": "09:03 PM",
+                "departureTime": "09:04 PM",
+            },
+            {
+                "stnSerialNumber": "11",
+                "trainNumber": "17029",
+                "trainName": "Test Loop",
+                "station_code": "HG",
+                "station_name": "Hotgi",
+                "distance": "94",
+                "arrivalTime": "10:58 PM",
+                "departureTime": "11:00 PM",
+            },
+            {
+                "stnSerialNumber": "12",
+                "trainNumber": "17029",
+                "trainName": "Test Loop",
+                "station_code": "TKWD",
+                "station_name": "Tikekarwadi",
+                "distance": "102",
+                "arrivalTime": "09:49 PM",
+                "departureTime": "09:50 PM",
+            },
+            {
+                "stnSerialNumber": "13",
+                "trainNumber": "17029",
+                "trainName": "Test Loop",
+                "station_code": "SUR",
+                "station_name": "Solapur",
+                "distance": "109",
+                "arrivalTime": "10:10 PM",
+                "departureTime": "10:25 PM",
+            },
+            {
+                "stnSerialNumber": "14",
+                "trainNumber": "17029",
+                "trainName": "Test Loop",
+                "station_code": "HG",
+                "station_name": "Hotgi",
+                "distance": "124",
+                "arrivalTime": "10:58 PM",
+                "departureTime": "11:00 PM",
+            },
+            {
+                "stnSerialNumber": "15",
+                "trainNumber": "17029",
+                "trainName": "Test Loop",
+                "station_code": "GDGN",
+                "station_name": "Gangapur",
+                "distance": "189",
+                "arrivalTime": "12:01 AM",
+                "departureTime": "12:02 AM",
+            },
+        ]
+        stops, notes = reconstruct_train_route(rows)
+        self.assertEqual([s.station_code for s in stops], ["SLGE", "TKWD", "SUR", "HG", "GDGN"])
+        self.assertEqual([s.arr_day_offset for s in stops], [0, 0, 0, 0, 1])
+        self.assertEqual(notes, ["deduplicated_stations:1"])
+
 
 if __name__ == "__main__":
     unittest.main()
