@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from raahi.intelligence.delay_ingestion import build_observations  # noqa: E402
 from raahi.intelligence.distributions import (  # noqa: E402
-    DelayDistributions, Histogram, build_distributions, horizon_bucket,
+    DelayDistributions, Histogram, build_distributions, delay_bucket, horizon_bucket,
 )
 from test_delay_inspection import DELAY_ROWS, write_dataset  # noqa: E402
 
@@ -45,6 +45,11 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(horizon_bucket(239), "120-240")
         self.assertEqual(horizon_bucket(480), "480+")
         self.assertEqual(horizon_bucket(-5), "0-30")
+
+    def test_delay_bucket(self):
+        self.assertEqual([delay_bucket(x) for x in (0, 1, 15, 16, 30, 31, 60, 61, 120, 121, 999, -3)],
+                         ["0", "1-15", "1-15", "16-30", "16-30", "31-60", "31-60", "61-120", "61-120",
+                          "121+", "121+", "0"])
 
     def test_histogram(self):
         h = Histogram.from_values([5, -3, 0, 0, 10, 5, 5, 20, 1, 2])
@@ -128,6 +133,30 @@ class BuildAndLookupTests(unittest.TestCase):
         self.assertIsNone(look.p_exceed(10))
         self.assertEqual([t[0] for t in look.tried],
                          ["train_pair", "station_horizon", "station", "zone_horizon", "all_horizon"])
+
+    def test_delay_conditioned_train_pair(self):
+        d = self.dist()
+        # delays at AAA over the three runs: 0, 0, 10. Bucket "0" has two runs: increments 15 and 780.
+        look = d.increment_distribution("11111", "AAA", "CCC", delay_at_from=0)
+        self.assertEqual((look.level, look.key, look.n), ("train_pair_delay", "11111|AAA|CCC|0", 2))
+        self.assertEqual(look.histogram.values, (15, 780))
+        # Low delay (1-15): bucket has one run, so the train's own unconditioned runs come next.
+        look = d.increment_distribution("11111", "AAA", "CCC", delay_at_from=10)
+        self.assertEqual([t[:3] for t in look.tried[:2]],
+                         [("train_pair_delay", "11111|AAA|CCC|1-15", 1), ("train_pair", "11111|AAA|CCC", 3)])
+        self.assertEqual((look.level, look.n), ("train_pair", 3))
+
+    def test_high_delay_order_puts_pooled_delay_levels_before_train_history(self):
+        d = self.dist()
+        look = d.increment_distribution("11111", "AAA", "CCC", delay_at_from=200)
+        self.assertEqual([t[0] for t in look.tried[:4]],
+                         ["train_pair_delay", "station_horizon_delay", "zone_horizon_delay", "train_pair"])
+        self.assertEqual(look.level, "train_pair")   # no 121+ history in the fixture
+
+    def test_delay_tables_sum_to_all_pairs(self):
+        d = self.dist()
+        for level in ("station_horizon_delay", "station_delay", "zone_horizon_delay", "all_horizon_delay"):
+            self.assertEqual(sum(sum(h["counts"]) for h in d.inc[level].values()), self.build["pairs"])
 
     def test_reverse_direction_has_no_train_pair(self):
         self.assertIsNone(self.dist().train_pair_increments("11111", "CCC", "AAA"))

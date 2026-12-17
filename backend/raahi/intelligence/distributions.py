@@ -6,8 +6,8 @@ as three compiled JSON artifacts that the risk library reads at run time:
     delay_quantiles.json   P50/P80/P90/P95 and N of the delay at a stop
                            levels: train_station -> station -> zone -> all
     delay_increments.json  histograms of the change in delay from an earlier stop S to a
-                           stop T, pooled over trains
-                           levels: station_horizon -> station -> zone_horizon -> all_horizon
+                           stop T, pooled over trains, each with and without the delay
+                           bucket at S (how late the train already was)
     train_runs.json        per train: stop order, modal schedule and the delay at every stop
                            of every run, so the exact train-level increment S -> T is
                            computed on demand (level train_pair)
@@ -16,13 +16,32 @@ Method decision (roadmap section 2.2, "pick one on Day 1"): P(miss) uses the del
 increment from the last reported station S to the transfer station T, not the
 unconditional delay at T. The data supports it for every run (see the validation report).
 
-Fallback order for an increment S -> T on train X (first level with N >= min_n wins):
-    1. train_pair       train X, exact S -> T, one observation per run
-    2. station_horizon  any train arriving at T, scheduled S -> T time in the same horizon bucket
-    3. station          any train arriving at T, any horizon
-    4. zone_horizon     any train arriving in T's zone, same horizon bucket
-    5. all_horizon      every station, same horizon bucket
-If no level reaches min_n, the result says so and P(miss) must not be invented.
+Levels for an increment S -> T on train X whose delay at S is d. The *_delay levels only use
+observations whose delay at S was in the same bucket as d, and are skipped when d is unknown.
+    train_pair_delay       train X, exact S -> T, runs with delay at S in d's bucket
+    train_pair             train X, exact S -> T, all runs
+    station_horizon_delay  any train into T, same horizon bucket, same delay bucket
+    station_horizon        any train into T, same horizon bucket
+    station_delay          any train into T, same delay bucket
+    station                any train into T
+    zone_horizon_delay     any train into T's zone, same horizon and delay bucket
+    zone_horizon           any train into T's zone, same horizon bucket
+    all_horizon_delay      every station, same horizon and delay bucket
+    all_horizon            every station, same horizon bucket
+The first level with N >= min_n wins; if none does, the result says so and P(miss) must not
+be invented. Two orders are used (see LOW_DELAY_ORDER and HIGH_DELAY_ORDER):
+  * d under 16 min: the delay effect is negligible (on-time and 1-15 min buckets behave the
+    same), and most of a train's own runs are in that range, so the train's own history
+    comes first: train_pair_delay, train_pair, then the pooled levels.
+  * d of 16 min or more: the delay effect is large, and a train's unconditioned history is
+    dominated by low-delay runs, so delay-conditioned pooled levels come before it:
+    train_pair_delay, station_horizon_delay, zone_horizon_delay, then train_pair and the rest.
+
+WHY THE DELAY BUCKET: the change in delay depends strongly on how late the train already is.
+Over about 6 hours, trains 31-60 min late recover a median 22 min, while trains over 120 min
+late have a P90 increase of +117 min against +45 for on-time trains (measured on the
+observation table, 17 Dec 2026). Pooling them overstates risk for moderately late trains and
+understates it for very late ones. The backtest (workstream F) should confirm both orders.
 
 INTERPRETATION: the roadmap's "station and time bucket" is read as station and *horizon*
 bucket (scheduled minutes between S and T), because increments grow with the time left
@@ -45,11 +64,23 @@ from pathlib import Path
 
 MIN_N = 20
 HORIZON_BUCKETS = ((0, 30), (30, 60), (60, 120), (120, 240), (240, 480), (480, None))
+DELAY_BUCKETS = ((0, 1), (1, 16), (16, 31), (31, 61), (61, 121), (121, None))   # labels 0, 1-15, ... 121+
 QUANTILE_LEVELS = (0.5, 0.8, 0.9, 0.95)
-ARTIFACT_VERSION = 1
+ARTIFACT_VERSION = 2
 
 DELAY_LEVELS = ("train_station", "station", "zone", "all")
-INCREMENT_LEVELS = ("train_pair", "station_horizon", "station", "zone_horizon", "all_horizon")
+INCREMENT_LEVELS = ("train_pair_delay", "train_pair", "station_horizon_delay", "station_horizon",
+                    "station_delay", "station", "zone_horizon_delay", "zone_horizon",
+                    "all_horizon_delay", "all_horizon")
+LOW_DELAY_BUCKETS = ("0", "1-15")
+LOW_DELAY_ORDER = ("train_pair_delay", "train_pair", "station_horizon_delay", "station_horizon",
+                   "station_delay", "station", "zone_horizon_delay", "zone_horizon",
+                   "all_horizon_delay", "all_horizon")
+HIGH_DELAY_ORDER = ("train_pair_delay", "station_horizon_delay", "zone_horizon_delay", "train_pair",
+                    "station_horizon", "station_delay", "station", "zone_horizon",
+                    "all_horizon_delay", "all_horizon")
+POOLED_INCREMENT_TABLES = ("station_horizon_delay", "station_horizon", "station_delay", "station",
+                           "zone_horizon_delay", "zone_horizon", "all_horizon_delay", "all_horizon")
 
 
 # ---------------------------------------------------------------------------
@@ -62,6 +93,17 @@ def horizon_bucket(minutes: int) -> str:
     for lo, hi in HORIZON_BUCKETS:
         if hi is None or m < hi:
             return f"{lo}+" if hi is None else f"{lo}-{hi}"
+    raise AssertionError("unreachable")
+
+
+def delay_bucket(delay_min: int) -> str:
+    """Delay at the last reported station -> '0', '1-15', '16-30', '31-60', '61-120' or '121+'."""
+    d = max(0, delay_min)
+    for lo, hi in DELAY_BUCKETS:
+        if hi is None:
+            return f"{lo}+"
+        if d < hi:
+            return "0" if (lo, hi) == (0, 1) else f"{lo}-{hi - 1}"
     raise AssertionError("unreachable")
 
 
@@ -154,6 +196,10 @@ def build_distributions(observations_path: Path, out_dir: Path, min_n: int = MIN
     inc_s: dict[str, Counter] = defaultdict(Counter)
     inc_zh: dict[str, Counter] = defaultdict(Counter)
     inc_h: dict[str, Counter] = defaultdict(Counter)
+    inc_shd: dict[str, Counter] = defaultdict(Counter)
+    inc_sd: dict[str, Counter] = defaultdict(Counter)
+    inc_zhd: dict[str, Counter] = defaultdict(Counter)
+    inc_hd: dict[str, Counter] = defaultdict(Counter)
     station_zone: dict[str, str] = {}
 
     train_runs: dict[str, dict] = {}
@@ -181,15 +227,21 @@ def build_distributions(observations_path: Path, out_dir: Path, min_n: int = MIN
             delay_st[st][d] += 1
             delay_zone[zones[i]][d] += 1
             delay_all[d] += 1
+        dbs = [delay_bucket(x) for x in delays]
         for j in range(1, len(rows)):
             t, z = stations[j], zones[j]
             for i in range(j):
                 b = horizon_bucket(arr[j] - dep[i])
+                db = dbs[i]
                 inc = delays[j] - delays[i]
                 inc_sh[key(t, b)][inc] += 1
                 inc_s[t][inc] += 1
                 inc_zh[key(z, b)][inc] += 1
                 inc_h[b][inc] += 1
+                inc_shd[key(t, b, db)][inc] += 1
+                inc_sd[key(t, db)][inc] += 1
+                inc_zhd[key(z, b, db)][inc] += 1
+                inc_hd[key(b, db)][inc] += 1
                 pairs += 1
 
     # Train artifact: stops in order, modal schedule, delays aligned to stops (None = no record)
@@ -208,6 +260,7 @@ def build_distributions(observations_path: Path, out_dir: Path, min_n: int = MIN
     meta = {"artifact_version": ARTIFACT_VERSION, "min_n": min_n,
             "source": "data/processed/delay_observations.csv",
             "horizon_buckets": [horizon_bucket(lo) for lo, _ in HORIZON_BUCKETS],
+            "delay_buckets": [delay_bucket(lo) for lo, _ in DELAY_BUCKETS],
             "quantile_method": "nearest rank", "delay_unit": "minutes"}
 
     def table(counters: dict) -> dict:
@@ -222,7 +275,9 @@ def build_distributions(observations_path: Path, out_dir: Path, min_n: int = MIN
                      "station_zone": dict(sorted(station_zone.items()))}
     increments_art = {"meta": meta,
                       "station_horizon": hist_table(inc_sh), "station": hist_table(inc_s),
-                      "zone_horizon": hist_table(inc_zh), "all_horizon": hist_table(inc_h)}
+                      "zone_horizon": hist_table(inc_zh), "all_horizon": hist_table(inc_h),
+                      "station_horizon_delay": hist_table(inc_shd), "station_delay": hist_table(inc_sd),
+                      "zone_horizon_delay": hist_table(inc_zhd), "all_horizon_delay": hist_table(inc_hd)}
     trains_art = {"meta": meta, "trains": dict(sorted(compiled_trains.items()))}
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -233,7 +288,8 @@ def build_distributions(observations_path: Path, out_dir: Path, min_n: int = MIN
 
     return {"runs": runs, "rows_used": rows_used, "pairs": pairs,
             "trains": len(compiled_trains), "stations": len(delay_st), "zones": len(delay_zone),
-            "train_station_keys": len(delay_ts), "station_horizon_keys": len(inc_sh)}
+            "train_station_keys": len(delay_ts), "station_horizon_keys": len(inc_sh),
+            "station_horizon_delay_keys": len(inc_shd)}
 
 
 # ---------------------------------------------------------------------------
@@ -303,52 +359,69 @@ class DelayDistributions:
             return None
         return t["sch_arr_min"][j] - t["sch_dep_min"][i]
 
-    def train_pair_increments(self, train: str, from_station: str, to_station: str) -> Histogram | None:
+    def train_pair_increments(self, train: str, from_station: str, to_station: str,
+                              from_delay_bucket: str | None = None) -> Histogram | None:
+        """Exact S -> T increments of one train; optionally only runs whose delay at S is in a bucket."""
         t = self.trains.get(train)
         if not t or from_station not in t["stations"] or to_station not in t["stations"]:
             return None
         i, j = t["stations"].index(from_station), t["stations"].index(to_station)
         if i >= j:
             return None
-        vals = [d[j] - d[i] for d in t["runs"].values() if d[i] is not None and d[j] is not None]
+        vals = [d[j] - d[i] for d in t["runs"].values()
+                if d[i] is not None and d[j] is not None
+                and (from_delay_bucket is None or delay_bucket(d[i]) == from_delay_bucket)]
         return Histogram.from_values(vals)
 
     def _hist(self, level: str, k: str) -> Histogram | None:
         ck = (level, k)
         if ck not in self._hist_cache:
-            obj = self.inc[level].get(k)
+            obj = self.inc.get(level, {}).get(k)
             if obj is None:
                 return None
             self._hist_cache[ck] = Histogram.from_json(obj)
         return self._hist_cache[ck]
 
     def increment_distribution(self, train: str, from_station: str, to_station: str,
-                               horizon_min: int | None = None) -> IncrementLookup:
+                               horizon_min: int | None = None,
+                               delay_at_from: int | None = None) -> IncrementLookup:
         """Distribution of delay(to_station) - delay(from_station).
 
         horizon_min: scheduled minutes from from_station departure to to_station arrival.
         Taken from the train's own schedule when known; pass it for trains not in the data.
+        delay_at_from: current delay at from_station in minutes. When given, delay-conditioned
+        levels are tried first at each step (see the module docstring for the order).
         """
         if horizon_min is None:
             horizon_min = self.scheduled_horizon(train, from_station, to_station)
-        tried = []
-
-        h = self.train_pair_increments(train, from_station, to_station)
-        n = h.n if h else 0
-        tried.append(("train_pair", key(train, from_station, to_station), n))
-        if h and n >= self.min_n:
-            return IncrementLookup("train_pair", tried[-1][1], n, h, horizon_min, tuple(tried))
-
         zone = self.station_zone.get(to_station)
-        bucket = horizon_bucket(horizon_min) if horizon_min is not None else None
-        candidates = [
-            ("station_horizon", key(to_station, bucket) if bucket else None),
-            ("station", to_station),
-            ("zone_horizon", key(zone, bucket) if zone and bucket else None),
-            ("all_horizon", bucket),
-        ]
-        for level, k in candidates:
-            hist = self._hist(level, k) if k else None
+        hb = horizon_bucket(horizon_min) if horizon_min is not None else None
+        db = delay_bucket(delay_at_from) if delay_at_from is not None else None
+        pair_key = key(train, from_station, to_station)
+        keys = {
+            "train_pair_delay": key(pair_key, db) if db else None,
+            "station_horizon_delay": key(to_station, hb, db) if hb and db else None,
+            "train_pair": pair_key,
+            "station_horizon": key(to_station, hb) if hb else None,
+            "station_delay": key(to_station, db) if db else None,
+            "station": to_station,
+            "zone_horizon_delay": key(zone, hb, db) if zone and hb and db else None,
+            "zone_horizon": key(zone, hb) if zone and hb else None,
+            "all_horizon_delay": key(hb, db) if hb and db else None,
+            "all_horizon": hb,
+        }
+        order = HIGH_DELAY_ORDER if db is not None and db not in LOW_DELAY_BUCKETS else LOW_DELAY_ORDER
+        tried = []
+        for level in order:
+            k = keys[level]
+            if k is None:
+                continue
+            if level == "train_pair_delay":
+                hist = self.train_pair_increments(train, from_station, to_station, db)
+            elif level == "train_pair":
+                hist = self.train_pair_increments(train, from_station, to_station)
+            else:
+                hist = self._hist(level, k)
             n = hist.n if hist else 0
             tried.append((level, k, n))
             if hist and n >= self.min_n:

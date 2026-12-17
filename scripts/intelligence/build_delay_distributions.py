@@ -28,8 +28,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from raahi.intelligence.distributions import (  # noqa: E402
-    DELAY_LEVELS, HORIZON_BUCKETS, INCREMENT_LEVELS, MIN_N, DelayDistributions, Histogram,
-    build_distributions, horizon_bucket,
+    DELAY_BUCKETS, DELAY_LEVELS, HORIZON_BUCKETS, INCREMENT_LEVELS, MIN_N, POOLED_INCREMENT_TABLES,
+    DelayDistributions, Histogram, build_distributions, delay_bucket, horizon_bucket,
 )
 
 EXAMPLE_SLACKS = (0, 15, 30, 60)
@@ -65,12 +65,12 @@ def check_artifacts(dist: DelayDistributions, build: dict) -> list[dict]:
     add("Delay N at level all equals rows used", dist.q["all"]["n"] == build["rows_used"],
         f"{fmt(dist.q['all']['n'])}")
 
-    for lvl in ("station_horizon", "station", "zone_horizon", "all_horizon"):
+    for lvl in POOLED_INCREMENT_TABLES:
         total = sum(sum(h["counts"]) for h in dist.inc[lvl].values())
         add(f"Increment pairs at level {lvl} sum to all pairs", total == build["pairs"],
             f"{fmt(total)} vs {fmt(build['pairs'])}")
 
-    unsorted = sum(1 for lvl in ("station_horizon", "station", "zone_horizon", "all_horizon")
+    unsorted = sum(1 for lvl in POOLED_INCREMENT_TABLES
                    for h in dist.inc[lvl].values()
                    if list(h["values"]) != sorted(set(h["values"])) or min(h["counts"]) <= 0)
     add("Histograms sorted, unique values, positive counts", unsorted == 0, f"{unsorted} bad histograms")
@@ -99,18 +99,20 @@ def coverage(dist: DelayDistributions) -> dict:
         train, station = k.split("|")
         delay_levels[dist.delay_quantiles(train, station).level] += 1
 
-    one_hop, from_origin = Counter(), Counter()
+    one_hop, from_origin, late_one_hop = Counter(), Counter(), Counter()
     for train, t in dist.trains.items():
         st = t["stations"]
         for j in range(1, len(st)):
-            one_hop[dist.increment_distribution(train, st[j - 1], st[j]).level] += 1
-            from_origin[dist.increment_distribution(train, st[0], st[j]).level] += 1
+            one_hop[dist.increment_distribution(train, st[j - 1], st[j], delay_at_from=0).level] += 1
+            from_origin[dist.increment_distribution(train, st[0], st[j], delay_at_from=0).level] += 1
+            late_one_hop[dist.increment_distribution(train, st[j - 1], st[j], delay_at_from=150).level] += 1
 
     sh = dist.inc["station_horizon"]
     sh_ok = sum(1 for h in sh.values() if sum(h["counts"]) >= dist.min_n)
     runs_hist = Counter(len(t["runs"]) for t in dist.trains.values())
     trains_ok = sum(c for n, c in runs_hist.items() if n >= dist.min_n)
     return {"delay_levels": delay_levels, "one_hop": one_hop, "from_origin": from_origin,
+            "late_one_hop": late_one_hop,
             "station_horizon_keys": len(sh), "station_horizon_ok": sh_ok,
             "trains_with_min_runs": trains_ok, "trains": len(dist.trains)}
 
@@ -123,7 +125,7 @@ def examples(dist: DelayDistributions) -> list[dict]:
     for tr in trains:
         st = dist.trains[tr]["stations"]
         for s, t in ((st[0], st[len(st) // 2]), (st[len(st) // 2], st[-1])):
-            look = dist.increment_distribution(tr, s, t)
+            look = dist.increment_distribution(tr, s, t, delay_at_from=0)
             out.append({"train": tr, "from": s, "to": t, "level": look.level, "n": look.n,
                         "horizon": look.horizon_min,
                         "q": look.histogram.quantiles((0.5, 0.8, 0.9)) if look.histogram else {},
@@ -133,11 +135,25 @@ def examples(dist: DelayDistributions) -> list[dict]:
 
 def level_table(title: str, counts: Counter, levels) -> list[str]:
     total = sum(counts.values())
-    lines = [f"| {title} | " + " | ".join(levels) + " | none |",
-             "|---|" + "---:|" * (len(levels) + 1),
-             "| Lookups | " + " | ".join(f"{fmt(counts.get(lv, 0))} ({pct(counts.get(lv, 0), total)})"
-                                       for lv in levels) +
-             f" | {fmt(counts.get(None, 0))} ({pct(counts.get(None, 0), total)}) |"]
+    lines = [f"| {title} | Lookups | Share |", "|---|---:|---:|"]
+    for lv in list(levels) + [None]:
+        lines.append(f"| {lv or 'none (degraded)'} | {fmt(counts.get(lv, 0))} | {pct(counts.get(lv, 0), total)} |")
+    return lines
+
+
+def delay_effect_table(dist: DelayDistributions) -> list[str]:
+    """Evidence for the delay buckets: increments by delay at S, pooled over all stations, per horizon."""
+    lines = ["| Horizon | Delay at S | N | P50 | P90 | P(> 15 min) |", "|---|---|---:|---:|---:|---:|"]
+    for lo, _ in HORIZON_BUCKETS[2:5]:
+        hb = horizon_bucket(lo)
+        for dlo, _ in DELAY_BUCKETS:
+            db = delay_bucket(dlo)
+            obj = dist.inc["all_horizon_delay"].get(f"{hb}|{db}")
+            if not obj:
+                continue
+            h = Histogram.from_json(obj)
+            lines.append(f"| {hb} | {db} | {fmt(h.n)} | {h.quantile(0.5):+d} | {h.quantile(0.9):+d} | "
+                         f"{h.share_greater_than(15):.0%} |")
     return lines
 
 
@@ -157,10 +173,19 @@ def render_report(build: dict, checks: list[dict], cov: dict, ex: list[dict], di
         "- **P(miss) uses the delay increment** from the last reported station S to the transfer station T "
         "(roadmap 2.2 option 1), because the increment is computable for every run. P(miss) for a slack x "
         "is the share of increments greater than x.",
-        "- **Increment fallback:** train_pair (this train, exact S → T, one value per run) → station_horizon "
-        "(any train into T, same scheduled S → T horizon bucket) → station (any train into T) → zone_horizon → "
-        "all_horizon. The first level with N ≥ min_n is used; if none, the result carries no distribution and "
-        "P(miss) must not be invented (degraded mode).",
+        "- **Conditioned on the current delay.** The change in delay depends on how late the train already is "
+        "(table below), so each level is first tried with only the observations whose delay at S fell in the same "
+        f"bucket ({', '.join(delay_bucket(lo) for lo, _ in DELAY_BUCKETS)} min), then without.",
+        "- **Increment fallback, train under 16 min late** (delay effect negligible, own history first): "
+        "train_pair_delay → train_pair → station_horizon_delay → station_horizon → station_delay → station → "
+        "zone_horizon_delay → zone_horizon → all_horizon_delay → all_horizon.",
+        "- **Increment fallback, train 16 min or more late** (delay effect large; a train's unconditioned history "
+        "is mostly low-delay runs): train_pair_delay → station_horizon_delay → zone_horizon_delay → train_pair → "
+        "station_horizon → station_delay → station → zone_horizon → all_horizon_delay → all_horizon.",
+        "- train_pair is this train's exact S → T history (one value per run); station_horizon pools any train "
+        "into T with the same scheduled S → T horizon bucket. The first level with N ≥ min_n is used; if none, "
+        "the result carries no distribution and P(miss) must not be invented (degraded mode). "
+        "The backtest (workstream F) should confirm both orders.",
         "- **Delay-at-stop fallback:** train_station → station → zone → all.",
         f"- **Horizon buckets** (scheduled minutes from S departure to T arrival): "
         f"{', '.join(horizon_bucket(lo) for lo, _ in HORIZON_BUCKETS)}.",
@@ -176,8 +201,9 @@ def render_report(build: dict, checks: list[dict], cov: dict, ex: list[dict], di
         "|---|---|",
         "| `delay_quantiles.json` | `{meta, train_station, station, zone, all, station_zone}`; each summary is "
         "`{n, p50, p80, p90, p95}`; keys are `train\\|station`, `station`, `zone`. |",
-        "| `delay_increments.json` | `{meta, station_horizon, station, zone_horizon, all_horizon}`; each entry is a "
-        "histogram `{values: [minutes…], counts: […]}`; keys `station\\|bucket`, `station`, `zone\\|bucket`, `bucket`. |",
+        "| `delay_increments.json` | `{meta, station_horizon, station, zone_horizon, all_horizon}` plus the same four "
+        "with `_delay`; each entry is a histogram `{values: [minutes…], counts: […]}`; keys `station\\|horizon`, "
+        "`station`, `zone\\|horizon`, `horizon`, with `\\|delay_bucket` appended in the `_delay` tables. |",
         "| `train_runs.json` | `{meta, trains: {train: {stations, sch_arr_min, sch_dep_min, runs: {date: [delay or null per station]}}}}`. |",
         "",
         "Read them with `DelayDistributions.load(Path(\"data/compiled\"))` from "
@@ -197,6 +223,13 @@ def render_report(build: dict, checks: list[dict], cov: dict, ex: list[dict], di
         "|---|---|---|",
         *[f"| {c['status']} | {c['check']} | {c['detail']} |" for c in checks],
         "",
+        "## Why the delay bucket matters",
+        "",
+        "All stations pooled. Trains already 16 to 120 min late tend to recover; trains over 120 min late have a "
+        "much heavier upper tail.",
+        "",
+        *delay_effect_table(dist),
+        "",
         "## Coverage: which level answers",
         "",
         f"Trains with at least {dist.min_n} runs (so train-level answers are possible): "
@@ -207,17 +240,21 @@ def render_report(build: dict, checks: list[dict], cov: dict, ex: list[dict], di
         "",
         *level_table("Level", cov["delay_levels"], DELAY_LEVELS),
         "",
-        "Increment, last report one stop before T (short horizon):",
+        "Increment, last report one stop before T, train on time:",
         "",
         *level_table("Level", cov["one_hop"], INCREMENT_LEVELS),
         "",
-        "Increment, last report at the origin (long horizon):",
+        "Increment, last report one stop before T, train 150 min late:",
+        "",
+        *level_table("Level", cov["late_one_hop"], INCREMENT_LEVELS),
+        "",
+        "Increment, last report at the origin (long horizon), train on time:",
         "",
         *level_table("Level", cov["from_origin"], INCREMENT_LEVELS),
         "",
         "## Examples",
         "",
-        "Three trains with all 30 runs. P(miss) at slack x = share of increments greater than x minutes.",
+        "Three trains with all 30 runs, train on time at S. P(miss) at slack x = share of increments greater than x minutes.",
         "",
         "| Train | S → T | Horizon (min) | Level | N | P50 | P80 | P90 | "
         + " | ".join(f"P(>{x})" for x in EXAMPLE_SLACKS) + " |",
