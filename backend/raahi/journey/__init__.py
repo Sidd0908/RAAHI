@@ -1,15 +1,90 @@
 """Person 2 journey planning, timetable, recovery, and simulator package."""
 
+from .recovery import NextServiceOption, NextServicesResult, calculate_decision_deadline, find_next_services
+from .simulator import (
+    DisruptionInjectedEvent,
+    LocalEventDispatcher,
+    SimulatedStatusRecord,
+    SimulationStepResult,
+    SimulatorState,
+    simulate_step,
+)
+from .station_index import (
+    AmbiguousStationError,
+    StationIndex,
+    StationNotFoundError,
+    StationRecord,
+    get_station_index,
+    normalize_station_name,
+)
+from .time_utils import (
+    IST,
+    ResolvedStopTime,
+    journey_duration_minutes,
+    parse_iso_datetime,
+    parse_railway_time,
+    parse_travel_date,
+    resolve_route_stop_times,
+    to_iso_ist,
+    to_journey_datetime,
+    transfer_duration_minutes,
+)
+from .timetable_index import StationDeparture, TimetableIndex, TimetableStop, TrainSchedule, get_timetable_index
 from .timetable_inspection import (
     TimetableInspectionReport,
     inspect_timetable_csv,
     parse_clock_time_12h,
     reconstruct_train_route,
 )
+from .validation import (
+    JourneyValidationError,
+    LegItinerary,
+    TransferDetails,
+    ValidatedItinerary,
+    resolve_buffer_profile,
+    validate_two_leg_journey,
+)
 
 __all__ = [
+    "AmbiguousStationError",
+    "DisruptionInjectedEvent",
+    "IST",
+    "JourneyValidationError",
+    "LegItinerary",
+    "LocalEventDispatcher",
+    "NextServiceOption",
+    "NextServicesResult",
+    "ResolvedStopTime",
+    "SimulatedStatusRecord",
+    "SimulationStepResult",
+    "SimulatorState",
+    "StationDeparture",
+    "StationIndex",
+    "StationNotFoundError",
+    "StationRecord",
+    "TimetableIndex",
     "TimetableInspectionReport",
+    "TimetableStop",
+    "TrainSchedule",
+    "TransferDetails",
+    "ValidatedItinerary",
+    "calculate_decision_deadline",
+    "find_next_services",
+    "get_station_index",
+    "get_timetable_index",
     "inspect_timetable_csv",
+    "journey_duration_minutes",
+    "normalize_station_name",
     "parse_clock_time_12h",
+    "parse_iso_datetime",
+    "parse_railway_time",
+    "parse_travel_date",
     "reconstruct_train_route",
+    "resolve_buffer_profile",
+    "resolve_route_stop_times",
+    "simulate_step",
+    "to_iso_ist",
+    "to_journey_datetime",
+    "transfer_duration_minutes",
+    "validate_two_leg_journey",
 ]

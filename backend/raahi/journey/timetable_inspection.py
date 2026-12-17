@@ -125,6 +125,73 @@ def _infer_column_type(values: list[str]) -> str:
     return "string"
 
 
+def _count_clock_rollovers(rows: list[dict[str, str]]) -> int:
+    """Count midnight day rollovers when walking clock times sequentially."""
+    rollovers = 0
+    prev_abs_min: int | None = None
+    day_offset = 0
+    for row in rows:
+        for field in ("arrivalTime", "departureTime"):
+            tod = parse_clock_time_12h(row.get(field, ""))
+            if tod is None:
+                continue
+            candidate = day_offset * 1440 + tod
+            if prev_abs_min is not None and candidate < prev_abs_min:
+                day_offset += 1
+                rollovers += 1
+                candidate = day_offset * 1440 + tod
+            prev_abs_min = candidate
+    return rollovers
+
+
+def _deduplicate_ordered_stops(
+    ordered: list[tuple[int, dict[str, str]]],
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Keep one occurrence per station_code, preferring fewer false day rollovers."""
+    positions_by_code: dict[str, list[int]] = defaultdict(list)
+    for pos, (_, row) in enumerate(ordered):
+        code = row.get("station_code", "").strip()
+        positions_by_code[code].append(pos)
+
+    chosen_pos: dict[str, int] = {
+        code: positions[0] for code, positions in positions_by_code.items()
+    }
+    duplicate_codes = [c for c, positions in positions_by_code.items() if len(positions) > 1]
+
+    # When a single repeated station has a copied timestamp on an earlier row
+    # (e.g., 17029/17030 HG), switching to the later occurrence removes the
+    # backward clock inversion and avoids a spurious +1 day rollover.
+    if duplicate_codes and len(duplicate_codes) < len(positions_by_code):
+        for code in duplicate_codes:
+            current_indices = sorted(chosen_pos.values())
+            best_pos = chosen_pos[code]
+            best_rollovers = _count_clock_rollovers(
+                [ordered[i][1] for i in current_indices]
+            )
+            for alt_pos in positions_by_code[code][1:]:
+                trial_map = dict(chosen_pos)
+                trial_map[code] = alt_pos
+                trial_indices = sorted(trial_map.values())
+                trial_rollovers = _count_clock_rollovers(
+                    [ordered[i][1] for i in trial_indices]
+                )
+                if trial_rollovers < best_rollovers:
+                    best_rollovers = trial_rollovers
+                    best_pos = alt_pos
+            chosen_pos[code] = best_pos
+
+    selected_set = set(chosen_pos.values())
+    deduped: list[dict[str, str]] = []
+    dropped_dups: list[str] = []
+    for pos, (_, row) in enumerate(ordered):
+        code = row.get("station_code", "").strip()
+        if pos in selected_set:
+            deduped.append(row)
+        else:
+            dropped_dups.append(code)
+    return deduped, dropped_dups
+
+
 def reconstruct_train_route(
     train_rows: list[dict[str, str]],
 ) -> tuple[list[ReconstructedStop], list[str]]:
@@ -133,8 +200,9 @@ def reconstruct_train_route(
     Strategy:
     1. Sort stops by ``(distance, stnSerialNumber, csv_index)`` so serial typos
        (e.g., train ``16545``) do not break travel order.
-    2. Keep the first occurrence of each ``station_code`` to drop doubled
-       routes or loop repeats (e.g., ``16546``, ``17029``, ``17030``).
+    2. Deduplicate repeated ``station_code`` rows, preferring first occurrence
+       unless a later occurrence eliminates a spurious backward clock rollover
+       (e.g., ``17029``, ``17030``).
     3. Walk stops sequentially and increment the day offset whenever a clock
        time is earlier than the previous clock time.
     """
@@ -159,16 +227,7 @@ def reconstruct_train_route(
         ),
     )
 
-    seen_stations: set[str] = set()
-    deduped: list[dict[str, str]] = []
-    dropped_dups: list[str] = []
-    for _, row in ordered:
-        code = row.get("station_code", "").strip()
-        if code in seen_stations:
-            dropped_dups.append(code)
-            continue
-        seen_stations.add(code)
-        deduped.append(row)
+    deduped, dropped_dups = _deduplicate_ordered_stops(ordered)
 
     if dropped_dups:
         notes.append(f"deduplicated_stations:{len(dropped_dups)}")
