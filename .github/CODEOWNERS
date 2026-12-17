@@ -1,0 +1,23 @@
+# Owners are requested as reviewers automatically on pull requests.
+# Replace the placeholders with real GitHub handles, then uncomment the lines.
+# Until then, the repository owner reviews everything.
+
+*                                  @Sidhant-benara
+
+# Person 1: data processing, prediction, delay, weather, risk
+# /backend/raahi/intelligence/     @PERSON1_GITHUB_HANDLE
+# /backend/tests/intelligence/     @PERSON1_GITHUB_HANDLE
+# /scripts/intelligence/           @PERSON1_GITHUB_HANDLE
+
+# Person 2: journey planning, routing, recovery, frontend, main backend
+# /apps/web/                       @PERSON2_GITHUB_HANDLE
+# /backend/raahi/journey/          @PERSON2_GITHUB_HANDLE
+# /backend/raahi/api/              @PERSON2_GITHUB_HANDLE
+# /backend/tests/journey/          @PERSON2_GITHUB_HANDLE
+# /backend/tests/api/              @PERSON2_GITHUB_HANDLE
+# /scripts/journey/                @PERSON2_GITHUB_HANDLE
+
+# Shared: both developers review
+# /docs/                           @PERSON1_GITHUB_HANDLE @PERSON2_GITHUB_HANDLE
+# /infra/                          @PERSON1_GITHUB_HANDLE @PERSON2_GITHUB_HANDLE
+# /data/samples/                   @PERSON1_GITHUB_HANDLE @PERSON2_GITHUB_HANDLE
