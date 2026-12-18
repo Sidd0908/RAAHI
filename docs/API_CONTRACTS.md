@@ -72,6 +72,31 @@ Will be returned by `decide_alert()` (Phase 3). Fields from roadmap section 6.
 | `decision_deadline` | ISO 8601 \| null | Latest time to switch, or null with the reason in `message` |
 | `dedupe_key` | string | `<trip_id>#<level>#<state version>`; prevents duplicate sends |
 
+## DynamoDB items (shared, draft for Person 2 to confirm)
+
+The evaluator reads what the API and the simulator write, so the stored formats are a contract too. Code: `backend/raahi/intelligence/trip_store.py` (codecs `trip_to_item`, `status_event_to_item`; use them rather than hand-building items). **Every stored time is ISO 8601 in `+05:30` at whole seconds** (`sort_key_time`), because DynamoDB compares sort keys as strings.
+
+**FogTrips** (PK `trip_id`, GSI `status-index` = `status` + `trip_id`)
+
+| Attribute | Type | Writer | Notes |
+|---|---|---|---|
+| `trip_id` | S | API | |
+| `status` | S | API | `ACTIVE` while it should be evaluated; anything else (e.g. `DONE`) stops evaluation |
+| `created_at` | S | API | |
+| `email` | S | API | optional |
+| `itinerary` | S | API | JSON of `ValidatedItinerary.to_dict()`: `leg_a.series_key` and `transfer` (with `buffer_profile`) are read |
+| `sim_clock` | S | API / simulator | optional; when set, the evaluator uses it as "now" and ignores status reported after it |
+| `ttl` | N | API | optional epoch seconds |
+| `latest_assessment` | S | evaluator | JSON `RiskAssessment` |
+| `assessed_at` | S | evaluator | the "now" the assessment used |
+| `evaluated_at` | S | evaluator | wall-clock time of the run |
+| `evaluation_count` | N | evaluator | incremented every run |
+| `evaluation_error` | S | evaluator | set when a trip cannot be assessed (bad itinerary, risk artifacts missing); removed on the next success. No risk value is written in that case. |
+
+**FogStatusEvents** (PK `series_key`, SK `reported_at`): `series_key` S (`<train>#<origin travel date>`), `reported_at` S, `delay_min` N, `last_station` S, `received_at` S (optional), `source` S (`live`, `simulated`, `static`), `ttl` N (optional). The evaluator takes the newest event with `reported_at` ≤ now for train A's series.
+
+**Events:** the simulator can trigger an immediate evaluation by putting an EventBridge event on the default bus with `Source = raahi.simulator`, `DetailType = DisruptionInjected` and `detail.trip_id` (the shape `DisruptionInjectedEvent.to_eventbridge_entry()` already produces).
+
 ## Endpoints
 
 | Method and path | Owner | Purpose |

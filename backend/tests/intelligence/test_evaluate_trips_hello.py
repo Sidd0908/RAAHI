@@ -1,4 +1,4 @@
-"""Tests for the Phase 1 hello-world in backend/handlers/evaluate_trips.py, with fake AWS clients.
+"""Tests for the Phase 1 hello-world path in backend/handlers/evaluate_trips.py, with fake AWS clients.
 
 No boto3 or AWS account needed. Run from the repository root:
 
@@ -95,10 +95,10 @@ class HelloWorldTests(unittest.TestCase):
         self.assertEqual(json.loads(resp["body"])["status"], "ok")
         self.assertEqual(self.sns.published, [])
 
-    def test_schedule_event_source(self):
-        out = evaluate_trips.handler({"source": "aws.events", "detail-type": "Scheduled Event"})
+    def test_manual_hello_world_action(self):
+        out = evaluate_trips.handler({"action": "hello_world"})
         self.assertTrue(out["sent"])
-        self.assertEqual(self.dynamo.items[("a", "hello-world", out["day"])]["source"], {"S": "eventbridge"})
+        self.assertEqual(self.dynamo.items[("a", "hello-world", out["day"])]["source"], {"S": "manual"})
 
 
 if __name__ == "__main__":
