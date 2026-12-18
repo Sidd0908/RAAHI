@@ -11,7 +11,7 @@ import type {
   StationSearchItem,
   TransferType,
 } from "../types";
-import { formatDuration, formatIst, worstRiskLabel } from "../utils/format";
+import { formatDuration, formatIst, riskSeverity, worstRiskLabel } from "../utils/format";
 import { BUFFER_PRESETS } from "./JourneyForm";
 
 interface ModeBPlannerProps {
@@ -28,6 +28,12 @@ interface TransferRiskEntry {
 }
 
 const PRESET_TYPES = new Set(["same_platform", "different_platform", "big_junction"]);
+const RELIABILITY_ORDER: Record<string, number> = {
+  direct: 0,
+  comfortable: 1,
+  moderate: 2,
+  tight: 3,
+};
 
 function buildTransferRiskPayload(xfer: PlannedTransfer): RiskApiRequest {
   const transferPayload: RiskApiRequest["transfer"] = {
@@ -265,6 +271,43 @@ export const ModeBPlanner: React.FC<ModeBPlannerProps> = ({
     }
   }
 
+  function getCandidateWorstRisk(candidate: PlannedJourneyCandidate): RiskLabel | null {
+    if (candidate.transfer_count === 0) return null;
+    const entries = candidate.transfers.map((x) => transferRisks[x.transfer_id]);
+    const labels = entries
+      .map((e) => e?.assessment?.risk_label)
+      .filter((lbl): lbl is RiskLabel => Boolean(lbl));
+    if (labels.length < candidate.transfers.length) return null;
+    return worstRiskLabel(labels);
+  }
+
+  function getOrderedCandidates(candidates: PlannedJourneyCandidate[]): PlannedJourneyCandidate[] {
+    return [...candidates].sort((a, b) => {
+      if (a.arrival_time !== b.arrival_time) {
+        return a.arrival_time < b.arrival_time ? -1 : 1;
+      }
+      if (a.transfer_count !== b.transfer_count) {
+        return a.transfer_count - b.transfer_count;
+      }
+      const relA = RELIABILITY_ORDER[a.buffer_reliability] ?? 4;
+      const relB = RELIABILITY_ORDER[b.buffer_reliability] ?? 4;
+      if (relA !== relB) {
+        return relA - relB;
+      }
+      const slackA = a.min_buffer_slack_min ?? Number.MAX_SAFE_INTEGER;
+      const slackB = b.min_buffer_slack_min ?? Number.MAX_SAFE_INTEGER;
+      if (slackA !== slackB) {
+        return slackB - slackA;
+      }
+      const riskA = getCandidateWorstRisk(a);
+      const riskB = getCandidateWorstRisk(b);
+      if (riskA && riskB && riskA !== riskB) {
+        return riskSeverity(riskA) - riskSeverity(riskB);
+      }
+      return a.rank - b.rank;
+    });
+  }
+
   function renderJourneyRiskBadge(candidate: PlannedJourneyCandidate) {
     if (candidate.transfer_count === 0) {
       return <span className="badge badge-neutral">Direct (no transfer risk)</span>;
@@ -382,6 +425,9 @@ export const ModeBPlanner: React.FC<ModeBPlannerProps> = ({
               ))}
               <option value="custom">Custom buffer override</option>
             </select>
+            <small className="hint">
+              Application assumption (not authoritative station data).
+            </small>
           </label>
         </div>
 
@@ -513,17 +559,22 @@ export const ModeBPlanner: React.FC<ModeBPlannerProps> = ({
             </h3>
             <span className="muted">{planResult.message}</span>
           </div>
+          <p className="muted">
+            Assumptions: daily timetable without running-day masks, min transfer buffer{" "}
+            {planResult.buffer_profile.min} min, max 12h layover. Ranked by earliest arrival, fewer
+            transfers, buffer reliability, then risk tie-breaker.
+          </p>
 
           {planResult.candidates.length === 0 ? (
             <div className="banner banner-info">{planResult.message}</div>
           ) : (
             <ul className="candidate-list">
-              {planResult.candidates.map((cand) => (
+              {getOrderedCandidates(planResult.candidates).map((cand, displayIdx) => (
                 <li key={cand.candidate_id} className="subcard candidate-card">
                   <div className="card-header">
                     <div>
                       <strong>
-                        Rank #{cand.rank} ·{" "}
+                        Rank #{displayIdx + 1} ·{" "}
                         {cand.transfer_count === 0
                           ? "Direct"
                           : `${cand.transfer_count} transfer${cand.transfer_count > 1 ? "s" : ""}`}

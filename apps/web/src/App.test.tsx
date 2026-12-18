@@ -1304,4 +1304,242 @@ describe("RAAHI Web App", () => {
     expect(createdTripPosts[0].train_a).toBe("13009");
     expect(createdTripPosts[0].train_b).toBe("14205");
   });
+
+  it("shows empty Mode B no-route banner and uses risk only as a tie-breaker", async () => {
+    const tiedPlan = {
+      origin_station: "HWH",
+      origin_name: "Howrah",
+      destination_station: "DLI",
+      destination_name: "Delhi",
+      travel_date: "2026-12-18",
+      departure_after: "2026-12-18T00:00:00+05:30",
+      max_transfers: 2,
+      transfer_type: "different_platform",
+      buffer_profile: { min: 15, typical: 25, max: 35 },
+      count: 2,
+      message: "Found 2 feasible journey candidate(s).",
+      candidates: [
+        {
+          candidate_id: "cand-tie-red",
+          rank: 1,
+          travel_date: "2026-12-18",
+          origin_station: "HWH",
+          destination_station: "DLI",
+          departure_time: "2026-12-18T08:00:00+05:30",
+          arrival_time: "2026-12-19T07:05:00+05:30",
+          total_duration_min: 1385,
+          transfer_count: 1,
+          legs: [
+            {
+              train_number: "12303",
+              train_name: "Poorva Express",
+              series_key: "12303#2026-12-18",
+              origin_station: "HWH",
+              origin_name: "Howrah",
+              destination_station: "ALJN",
+              destination_name: "Aligarh",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-18T08:00:00+05:30",
+              scheduled_arrival: "2026-12-19T03:00:00+05:30",
+              duration_min: 1140,
+              origin_stop_seq: 1,
+              destination_stop_seq: 10,
+              distance_km: 1300,
+            },
+            {
+              train_number: "12225",
+              train_name: "Kaifiyat Express",
+              series_key: "12225#2026-12-18",
+              origin_station: "ALJN",
+              origin_name: "Aligarh",
+              destination_station: "DLI",
+              destination_name: "Delhi",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-19T04:00:00+05:30",
+              scheduled_arrival: "2026-12-19T07:05:00+05:30",
+              duration_min: 185,
+              origin_stop_seq: 8,
+              destination_stop_seq: 12,
+              distance_km: 130,
+            },
+          ],
+          transfers: [
+            {
+              transfer_id: "xfer-tie-red",
+              station_code: "ALJN",
+              station_name: "Aligarh",
+              arriving_train: "12303",
+              departing_train: "12225",
+              scheduled_arrival: "2026-12-19T03:00:00+05:30",
+              scheduled_departure: "2026-12-19T04:00:00+05:30",
+              transfer_duration_min: 60,
+              transfer_type: "different_platform",
+              buffer_profile: { min: 15, typical: 25, max: 35 },
+              slack_above_min_min: 45,
+              buffer_reliability: "comfortable",
+            },
+          ],
+          min_buffer_slack_min: 45,
+          buffer_reliability: "comfortable",
+          ranking_score: 0,
+          monitoring_eligible: true,
+          monitoring_reason: "Eligible for two-leg monitoring via POST /api/trips.",
+          handoff_payload: null,
+        },
+        {
+          candidate_id: "cand-tie-green",
+          rank: 2,
+          travel_date: "2026-12-18",
+          origin_station: "HWH",
+          destination_station: "DLI",
+          departure_time: "2026-12-18T08:15:00+05:30",
+          arrival_time: "2026-12-19T07:05:00+05:30",
+          total_duration_min: 1370,
+          transfer_count: 1,
+          legs: [
+            {
+              train_number: "12381",
+              train_name: "Poorva Two",
+              series_key: "12381#2026-12-18",
+              origin_station: "HWH",
+              origin_name: "Howrah",
+              destination_station: "ALJN",
+              destination_name: "Aligarh",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-18T08:15:00+05:30",
+              scheduled_arrival: "2026-12-19T03:00:00+05:30",
+              duration_min: 1125,
+              origin_stop_seq: 1,
+              destination_stop_seq: 10,
+              distance_km: 1300,
+            },
+            {
+              train_number: "12225",
+              train_name: "Kaifiyat Express",
+              series_key: "12225#2026-12-18",
+              origin_station: "ALJN",
+              origin_name: "Aligarh",
+              destination_station: "DLI",
+              destination_name: "Delhi",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-19T04:00:00+05:30",
+              scheduled_arrival: "2026-12-19T07:05:00+05:30",
+              duration_min: 185,
+              origin_stop_seq: 8,
+              destination_stop_seq: 12,
+              distance_km: 130,
+            },
+          ],
+          transfers: [
+            {
+              transfer_id: "xfer-tie-green",
+              station_code: "ALJN",
+              station_name: "Aligarh",
+              arriving_train: "12381",
+              departing_train: "12225",
+              scheduled_arrival: "2026-12-19T03:00:00+05:30",
+              scheduled_departure: "2026-12-19T04:00:00+05:30",
+              transfer_duration_min: 60,
+              transfer_type: "different_platform",
+              buffer_profile: { min: 15, typical: 25, max: 35 },
+              slack_above_min_min: 45,
+              buffer_reliability: "comfortable",
+            },
+          ],
+          min_buffer_slack_min: 45,
+          buffer_reliability: "comfortable",
+          ranking_score: 0,
+          monitoring_eligible: true,
+          monitoring_reason: "Eligible for two-leg monitoring via POST /api/trips.",
+          handoff_payload: null,
+        },
+      ],
+    };
+
+    let returnEmpty = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return new Response(JSON.stringify(HEALTH_OK), { status: 200 });
+        }
+        if (url.endsWith("/api/journeys/plan") && init?.method === "POST") {
+          if (returnEmpty) {
+            return new Response(
+              JSON.stringify({
+                ...tiedPlan,
+                count: 0,
+                candidates: [],
+                message: "No feasible journeys found from HWH to MTC.",
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify(tiedPlan), { status: 200 });
+        }
+        if (url.endsWith("/api/risk") && init?.method === "POST") {
+          const parsed = JSON.parse(String(init.body || "{}")) as {
+            transfer: { transfer_id: string };
+          };
+          const isRed = parsed.transfer.transfer_id === "xfer-tie-red";
+          return new Response(
+            JSON.stringify({
+              risk: {
+                transfer_id: parsed.transfer.transfer_id,
+                data_age_min: null,
+                staleness_state: "silent",
+                slack_typ_min: 20,
+                slack_pess_min: 5,
+                p_miss_typ: isRed ? 0.45 : 0.05,
+                p_miss_pess: isRed ? 0.72 : 0.12,
+                sample_count_n: 20,
+                quantiles: {},
+                fallback_level: "train_pair",
+                risk_label: isRed ? "RED" : "GREEN",
+                reasons: ["Test tie-break"],
+                assumptions: {},
+                scenario_applied: false,
+                is_simulated: false,
+                data_timestamp: null,
+                confidence: { label: "strong", text: "Based on 20 past runs." },
+              },
+              inputs: {
+                what_if_delay_min: 0,
+                now: "2026-12-18T12:00:00+05:30",
+                status_source: "none",
+                buffer_profile: { min: 15, typical: 25, max: 35 },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+    fireEvent.click(screen.getByRole("tab", { name: /Mode B: Find Trains/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Find Routes/i }));
+
+    expect(await screen.findByText(/Journey Risk: GREEN/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Journey Risk: RED/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Assumptions: daily timetable without running-day masks/i),
+    ).toBeInTheDocument();
+
+    // Risk tie-breaker orders GREEN candidate (12381) before RED candidate (12303)
+    const cards = Array.from(document.querySelectorAll(".candidate-card")).map(
+      (el) => el.textContent || "",
+    );
+    expect(cards[0]).toContain("12381");
+    expect(cards[1]).toContain("12303");
+
+    // No-route state renders honest empty banner
+    returnEmpty = true;
+    fireEvent.click(screen.getByRole("button", { name: /Find Routes/i }));
+    const emptyMatches = await screen.findAllByText(/No feasible journeys found from HWH to MTC\./i);
+    expect(emptyMatches.length).toBeGreaterThanOrEqual(1);
+  });
 });

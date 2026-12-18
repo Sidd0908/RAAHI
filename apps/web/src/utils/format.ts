@@ -23,6 +23,10 @@ export function formatDuration(minutes: number): string {
   return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 }
 
+export function riskSeverity(label: RiskLabel): number {
+  return RISK_SEVERITY[label];
+}
+
 export function worstRiskLabel(labels: RiskLabel[]): RiskLabel | null {
   if (labels.length === 0) return null;
   return labels.reduce((worst, cur) =>
