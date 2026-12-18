@@ -32,6 +32,7 @@ from raahi.journey.time_utils import (
     transfer_duration_minutes,
 )
 from raahi.journey.timetable_index import TimetableIndex, TimetableStop, TrainSchedule
+from raahi.journey.timetable_validation import inspect_train_schedule
 
 
 class JourneyValidationError(ValueError):
@@ -194,6 +195,13 @@ def _require_train(timetable: TimetableIndex, train_number: str, role: str) -> T
         raise JourneyValidationError(
             "PLACEHOLDER_SCHEDULE",
             f"{role} train {train_number} has placeholder timetable times and cannot be validated",
+        )
+    quality = inspect_train_schedule(schedule)
+    if not quality.safe_for_journey:
+        raise JourneyValidationError(
+            "BROKEN_TIMETABLE_RECORD",
+            f"{role} train {train_number} has a broken timetable record: {quality.error_issues[0].message}",
+            details={"issues": [issue.to_dict() for issue in quality.error_issues]},
         )
     return schedule
 

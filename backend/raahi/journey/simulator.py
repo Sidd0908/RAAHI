@@ -182,7 +182,7 @@ def simulate_step(
         parse_iso_datetime(now).astimezone(IST)
         if now is not None
         else datetime.now(IST)
-    )
+    ).replace(microsecond=0)
 
     if last_station_override:
         station = last_station_override.strip().upper()

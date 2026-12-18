@@ -92,10 +92,10 @@ def parse_iso_datetime(value: datetime | str) -> datetime:
 
 
 def to_iso_ist(value: datetime) -> str:
-    """Format an aware datetime in ISO 8601 with ``+05:30`` offset."""
+    """Format an aware datetime in ISO 8601 with ``+05:30`` offset at whole seconds."""
     if value.tzinfo is None:
         raise ValueError(f"Timestamp must be timezone-aware: {value!r}")
-    return value.astimezone(IST).isoformat()
+    return value.astimezone(IST).replace(microsecond=0).isoformat()
 
 
 def journey_duration_minutes(start: datetime | str, end: datetime | str) -> int:

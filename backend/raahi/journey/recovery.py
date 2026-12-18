@@ -19,6 +19,7 @@ from raahi.journey.time_utils import (
     to_journey_datetime,
 )
 from raahi.journey.timetable_index import TimetableIndex
+from raahi.journey.timetable_validation import inspect_train_schedule
 
 
 @dataclass(frozen=True)
@@ -34,17 +35,27 @@ class NextServiceOption:
     arrival: str
     duration_min: int
     wait_min: int
+    same_times_as: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        if self.same_times_as:
+            payload["same_times_as"] = list(self.same_times_as)
+        else:
+            payload.pop("same_times_as", None)
+        return payload
 
-    def to_alert_contract_dict(self) -> dict[str, str]:
-        """Minimal shape expected by Person 1 AlertDecision.next_services."""
-        return {
+    def to_alert_contract_dict(self) -> dict[str, Any]:
+        """Contract shape stored in ``FogTrips.recovery_candidates`` and alerts."""
+        payload: dict[str, Any] = {
             "train_number": self.train_number,
+            "train_name": self.train_name,
             "departure": self.departure,
             "arrival": self.arrival,
         }
+        if self.same_times_as:
+            payload["same_times_as"] = list(self.same_times_as)
+        return payload
 
 
 @dataclass(frozen=True)
@@ -143,7 +154,7 @@ def find_next_services(
     excluded = {t.strip() for t in (exclude_trains or set()) if t.strip()}
     raw_departures = timetable.departures_from_station(xfer_code, include_placeholders=False)
 
-    candidates: list[tuple[datetime, str, NextServiceOption]] = []
+    candidates: list[tuple[datetime, datetime, str, NextServiceOption]] = []
     # Check calendar dates covering [earliest_dep_dt.date(), latest_dep_dt.date()]
     # so overnight departures after midnight are captured cleanly.
     day_span = (latest_dep_dt.date() - earliest_dep_dt.date()).days
@@ -152,11 +163,18 @@ def find_next_services(
         for offset in range(day_span + 1)
     ]
 
+    safe_cache: dict[str, bool] = {}
     for dep_entry in raw_departures:
         if dep_entry.train_number in excluded:
             continue
         schedule = timetable.get_train(dep_entry.train_number)
         if schedule is None or schedule.is_placeholder:
+            continue
+        is_safe = safe_cache.get(schedule.train_number)
+        if is_safe is None:
+            is_safe = inspect_train_schedule(schedule).safe_for_journey
+            safe_cache[schedule.train_number] = is_safe
+        if not is_safe:
             continue
 
         xfer_idx = schedule.stop_index(xfer_code)
@@ -205,10 +223,42 @@ def find_next_services(
                 duration_min=duration_min,
                 wait_min=wait_min,
             )
-            candidates.append((dep_dt, schedule.train_number, option))
+            candidates.append((dep_dt, arr_dt, schedule.train_number, option))
 
-    candidates.sort(key=lambda item: (item[0], item[1]))
-    chosen = tuple(item[2] for item in candidates[:limit])
+    candidates.sort(key=lambda item: (item[0], item[2], item[1]))
+    grouped: list[NextServiceOption] = []
+    slot_groups: dict[tuple[datetime, datetime, str], list[NextServiceOption]] = {}
+    slot_order: list[tuple[datetime, datetime, str]] = []
+    for dep_dt, arr_dt, _, opt in candidates:
+        slot_key = (dep_dt, arr_dt, opt.arrival_station)
+        if slot_key not in slot_groups:
+            slot_groups[slot_key] = []
+            slot_order.append(slot_key)
+        slot_groups[slot_key].append(opt)
+
+    for slot_key in slot_order:
+        opts = slot_groups[slot_key]
+        primary = opts[0]
+        if len(opts) > 1:
+            peers = tuple(o.train_number for o in opts[1:] if o.train_number != primary.train_number)
+            if peers:
+                primary = NextServiceOption(
+                    train_number=primary.train_number,
+                    train_name=primary.train_name,
+                    departure_station=primary.departure_station,
+                    arrival_station=primary.arrival_station,
+                    arrival_station_name=primary.arrival_station_name,
+                    departure=primary.departure,
+                    arrival=primary.arrival,
+                    duration_min=primary.duration_min,
+                    wait_min=primary.wait_min,
+                    same_times_as=peers,
+                )
+        grouped.append(primary)
+        if len(grouped) >= limit:
+            break
+
+    chosen = tuple(grouped)
 
     if chosen:
         deadline_iso, assumption = calculate_decision_deadline(
