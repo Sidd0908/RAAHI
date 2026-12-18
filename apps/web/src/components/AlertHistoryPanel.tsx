@@ -1,30 +1,131 @@
 import React from "react";
-import type { TripResponse } from "../types";
+import type { AlertRecord, TripResponse } from "../types";
 
 interface AlertHistoryPanelProps {
   trip: TripResponse;
+  alerts?: AlertRecord[];
+  loading?: boolean;
+  error?: string | null;
+  source?: string | null;
+  integrationStatus?: string | null;
+  message?: string | null;
+  onRefreshAlerts?: () => Promise<void>;
 }
 
-export const AlertHistoryPanel: React.FC<AlertHistoryPanelProps> = ({ trip }) => {
+function formatAlertPrefix(alert: AlertRecord): string {
+  if (!alert.is_simulated) return "";
+  const title = (alert.subject || alert.message || "").trimStart();
+  return title.startsWith("[SIMULATED]") ? "" : "[SIMULATED] ";
+}
+
+function sortNewestFirst(alerts: AlertRecord[]): AlertRecord[] {
+  return [...alerts]
+    .sort((a, b) => String(b.sent_at || "").localeCompare(String(a.sent_at || "")))
+    .slice(0, 50);
+}
+
+export const AlertHistoryPanel: React.FC<AlertHistoryPanelProps> = ({
+  trip,
+  alerts,
+  loading = false,
+  error = null,
+  source = null,
+  integrationStatus = null,
+  message = null,
+  onRefreshAlerts,
+}) => {
+  const effectiveAlerts = sortNewestFirst(alerts ?? trip.alerts ?? []);
+
   return (
     <section className="card" aria-label="Alert History">
       <div className="card-header">
-        <h2>Alert History</h2>
-        <span className="tag">Person 1 Alert Integration</span>
+        <div>
+          <h2>Alert History</h2>
+          {source && (
+            <p className="muted">
+              Source: <code>{source}</code> (showing up to 50 newest alerts)
+            </p>
+          )}
+        </div>
+        <div className="badge-row">
+          <span className="tag">Person 1 Alert Integration</span>
+          {onRefreshAlerts && (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={loading}
+              onClick={() => void onRefreshAlerts()}
+            >
+              {loading ? "Loading Alerts..." : "Refresh Alerts"}
+            </button>
+          )}
+        </div>
       </div>
-      {trip.alerts.length > 0 ? (
+
+      {loading && effectiveAlerts.length === 0 && (
+        <p className="muted" aria-busy="true">
+          Loading alert history...
+        </p>
+      )}
+
+      {error && (
+        <div className="banner banner-error" aria-live="polite">
+          Alert history unavailable: {error}
+        </div>
+      )}
+
+      {effectiveAlerts.length > 0 ? (
         <ul className="services-list">
-          {trip.alerts.map((a, idx) => (
-            <li key={`${a.sent_at}-${idx}`}>
-              <strong>{a.level}</strong> — {a.sent_at}: {a.message}
-            </li>
-          ))}
+          {effectiveAlerts.map((a, idx) => {
+            const simPrefix = formatAlertPrefix(a);
+            const heading = a.subject
+              ? `${simPrefix}${a.subject}`
+              : `${simPrefix}${a.level}${a.kind ? ` (${a.kind})` : ""}`;
+            return (
+              <li key={`${a.sent_at}-${a.dedupe_key ?? idx}`}>
+                <div>
+                  <strong>{heading}</strong>
+                  {a.delivery_status && (
+                    <span className="muted"> — {a.delivery_status}</span>
+                  )}
+                  <span className="muted"> | {a.sent_at}</span>
+                </div>
+                <div>{a.message}</div>
+                {a.reason && <div className="muted">Reason: {a.reason}</div>}
+                {(a.p_miss_typ !== undefined || a.p_miss_pess !== undefined) && (
+                  <div className="muted">
+                    P(miss): {a.p_miss_typ !== undefined ? `${Math.round(a.p_miss_typ * 100)}%` : "?"}{" "}
+                    typical /{" "}
+                    {a.p_miss_pess !== undefined ? `${Math.round(a.p_miss_pess * 100)}%` : "?"}{" "}
+                    pessimistic
+                    {a.decision_deadline ? ` | Decision deadline: ${a.decision_deadline}` : ""}
+                  </div>
+                )}
+                {a.next_services && a.next_services.length > 0 && (
+                  <div className="muted">
+                    Recovery options:{" "}
+                    {a.next_services
+                      .map((svc) =>
+                        svc.same_times_as && svc.same_times_as.length > 0
+                          ? `${svc.train_number} (or ${svc.same_times_as.join(", ")}) at ${svc.departure}`
+                          : `${svc.train_number} at ${svc.departure}`,
+                      )
+                      .join("; ")}
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       ) : (
-        <p className="muted">
-          No alerts recorded yet. In local Person 2 mode, DynamoDB/SNS alert delivery (Person 1)
-          is not active and alerts are never fabricated.
-        </p>
+        !loading &&
+        !error && (
+          <p className="muted">
+            {integrationStatus === "unavailable" && message
+              ? message
+              : "No alerts recorded yet for this trip. Alerts appear here once evaluated by Person 1's AWS loop; alerts are never fabricated."}
+          </p>
+        )
       )}
     </section>
   );

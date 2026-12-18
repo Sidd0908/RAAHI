@@ -23,14 +23,16 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
 }) => {
   const { leg_a, leg_b, transfer } = trip.itinerary;
   const status = trip.latest_status;
+  const evalError = trip.evaluation_error ?? trip.evaluation_meta?.evaluation_error ?? null;
+  const riskAssessment = evalError ? null : trip.risk_assessment;
   const isSimulated = Boolean(
-    status?.source === "simulated" || trip.risk_assessment?.is_simulated,
+    status?.source === "simulated" || riskAssessment?.is_simulated || trip.latest_decision?.is_simulated,
   );
   const ageMin = trip.data_age_min;
   const isStale = Boolean(
     (ageMin !== null && ageMin > 30) ||
-      trip.risk_assessment?.staleness_state === "stale" ||
-      trip.risk_assessment?.staleness_state === "silent",
+      riskAssessment?.staleness_state === "stale" ||
+      riskAssessment?.staleness_state === "silent",
   );
 
   return (
@@ -47,9 +49,9 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
         <div className="badge-row">
           {isSimulated && <span className="badge badge-sim">SIMULATED DATA</span>}
           {isStale && <span className="badge badge-stale">STALE FEED ({ageMin ?? "?"} min old)</span>}
-          {trip.risk_assessment && (
-            <span className={`badge badge-risk-${trip.risk_assessment.risk_label.toLowerCase()}`}>
-              Risk: {trip.risk_assessment.risk_label}
+          {riskAssessment && (
+            <span className={`badge badge-risk-${riskAssessment.risk_label.toLowerCase()}`}>
+              Risk: {riskAssessment.risk_label}
             </span>
           )}
           {onRefresh && (
@@ -64,6 +66,12 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
           )}
         </div>
       </div>
+
+      {trip.timetable_warnings && trip.timetable_warnings.length > 0 && (
+        <div role="status" className="banner banner-warn">
+          <strong>Timetable Warning:</strong> {trip.timetable_warnings.join(" ")}
+        </div>
+      )}
 
       <div className="grid-2">
         <div className="subcard">
@@ -116,30 +124,42 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
 
         <div className="subcard">
           <h3>Connection Risk (Person 1 Intelligence)</h3>
-          {trip.risk_status === "available" && trip.risk_assessment ? (
+          {evalError || trip.risk_status === "error" ? (
+            <div className="banner banner-error">
+              <strong>Evaluator Error:</strong> {evalError ?? trip.risk_unavailable_reason ?? "Evaluation failed."}
+            </div>
+          ) : trip.risk_status === "available" && riskAssessment ? (
             <>
               <p>
-                Risk Level: <strong>{trip.risk_assessment.risk_label}</strong> | Staleness:{" "}
-                <strong>{trip.risk_assessment.staleness_state}</strong>
+                Risk Level: <strong>{riskAssessment.risk_label}</strong> | Staleness:{" "}
+                <strong>{riskAssessment.staleness_state}</strong>
+                {riskAssessment.is_simulated && <span> (SIMULATED)</span>}
               </p>
               <p>
                 P(miss) typical / pessimistic:{" "}
                 <strong>
-                  {trip.risk_assessment.p_miss_typ !== null
-                    ? `${Math.round(trip.risk_assessment.p_miss_typ * 100)}%`
+                  {riskAssessment.p_miss_typ !== null
+                    ? `${Math.round(riskAssessment.p_miss_typ * 100)}%`
                     : "Unavailable"}{" "}
                   /{" "}
-                  {trip.risk_assessment.p_miss_pess !== null
-                    ? `${Math.round(trip.risk_assessment.p_miss_pess * 100)}%`
+                  {riskAssessment.p_miss_pess !== null
+                    ? `${Math.round(riskAssessment.p_miss_pess * 100)}%`
                     : "Unavailable"}
                 </strong>{" "}
-                (N = {trip.risk_assessment.sample_count_n ?? "N/A"})
+                (N = {riskAssessment.sample_count_n ?? "N/A"})
               </p>
               <ul className="reasons-list">
-                {trip.risk_assessment.reasons.map((reason, idx) => (
+                {riskAssessment.reasons.map((reason, idx) => (
                   <li key={idx}>{reason}</li>
                 ))}
               </ul>
+              {trip.latest_decision && (
+                <p className="muted">
+                  Alert Decision: <strong>{trip.latest_decision.level}</strong>
+                  {trip.latest_decision.kind ? ` (${trip.latest_decision.kind})` : ""} —{" "}
+                  {trip.latest_decision.reason}
+                </p>
+              )}
             </>
           ) : (
             <div className="banner banner-info">
@@ -159,6 +179,9 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
                 <li key={`${svc.train_number}-${svc.departure}`}>
                   <strong>
                     {svc.train_number} {svc.train_name}
+                    {svc.same_times_as && svc.same_times_as.length > 0 && (
+                      <span> (or {svc.same_times_as.join(", ")})</span>
+                    )}
                   </strong>
                   <div>
                     Departs {svc.departure_station}: {formatIst(svc.departure)} → Arrives{" "}

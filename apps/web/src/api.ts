@@ -1,4 +1,5 @@
 import type {
+  AlertHistoryResponse,
   CreateTripPayload,
   HealthResponse,
   SimulateResponse,
@@ -14,6 +15,11 @@ export function getApiBaseUrl(): string {
   return (configured && configured.trim() ? configured.trim() : DEFAULT_API_BASE_URL).replace(/\/+$/, "");
 }
 
+export function getAlertsApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_ALERTS_API_BASE_URL as string | undefined;
+  return (configured && configured.trim() ? configured.trim() : getApiBaseUrl()).replace(/\/+$/, "");
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -25,8 +31,12 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const url = `${getApiBaseUrl()}${path}`;
+async function requestJsonWithBase<T>(
+  baseUrl: string,
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const url = `${baseUrl}${path}`;
   const response = await fetch(url, {
     ...init,
     headers: {
@@ -55,6 +65,10 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return parsed as unknown as T;
+}
+
+function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  return requestJsonWithBase<T>(getApiBaseUrl(), path, init);
 }
 
 export function fetchHealth(): Promise<HealthResponse> {
@@ -91,4 +105,11 @@ export function simulateTrip(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function fetchTripAlerts(tripId: string): Promise<AlertHistoryResponse> {
+  return requestJsonWithBase<AlertHistoryResponse>(
+    getAlertsApiBaseUrl(),
+    `/api/trips/${encodeURIComponent(tripId)}/alerts`,
+  );
 }

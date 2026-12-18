@@ -17,6 +17,15 @@ export interface StationSearchItem {
   ambiguous_name: boolean;
 }
 
+export interface TimetableQuality {
+  total_trains: number;
+  safe_trains: number;
+  broken_trains: number;
+  placeholder_trains: number;
+  warning_trains: number;
+  warnings: string[];
+}
+
 export interface HealthResponse {
   status: "ok" | "degraded";
   service: string;
@@ -26,6 +35,7 @@ export interface HealthResponse {
     source: string;
     train_count: number;
     station_count: number;
+    quality?: TimetableQuality;
   };
   intelligence: {
     compiled_distributions_available: boolean;
@@ -103,6 +113,57 @@ export interface NextServiceOption {
   arrival: string;
   duration_min: number;
   wait_min: number;
+  same_times_as?: string[];
+}
+
+export interface AlertNextService {
+  train_number: string;
+  train_name?: string;
+  departure: string;
+  arrival: string;
+  same_times_as?: string[];
+}
+
+export interface AlertRecord {
+  trip_id?: string;
+  sent_at: string;
+  level: string;
+  kind?: string;
+  subject?: string;
+  message: string;
+  reason?: string;
+  next_services?: AlertNextService[];
+  decision_deadline?: string | null;
+  p_miss_typ?: number;
+  p_miss_pess?: number;
+  data_age_min?: number;
+  delivery_status?: string;
+  message_id?: string;
+  error?: string;
+  dedupe_key?: string;
+  is_simulated?: boolean;
+}
+
+export interface AlertHistoryResponse {
+  trip_id: string;
+  count: number;
+  alerts: AlertRecord[];
+  integration_status?: string;
+  message?: string;
+  source?: string;
+}
+
+export interface AlertDecisionSummary {
+  trip_id: string;
+  level: string;
+  send: boolean;
+  kind: string | null;
+  reason: string;
+  subject: string;
+  message: string;
+  decision_deadline: string | null;
+  dedupe_key: string;
+  is_simulated: boolean;
 }
 
 export interface DisruptionEventRecord {
@@ -130,11 +191,15 @@ export interface TripResponse {
   latest_status: StatusEvent | null;
   data_age_min: number | null;
   expected_arrival: string;
-  risk_status: "available" | "unavailable";
+  risk_status: "available" | "unavailable" | "error";
   risk_unavailable_reason: string | null;
   risk_assessment: RiskAssessment | null;
+  evaluation_error?: string | null;
+  latest_decision?: AlertDecisionSummary | null;
+  timetable_warnings?: string[];
   next_services: NextServiceOption[];
   next_services_message: string;
+  recovery_candidates?: AlertNextService[];
   decision_deadline: string | null;
   decision_deadline_assumption: string;
   simulator: {
@@ -153,13 +218,10 @@ export interface TripResponse {
     evaluation_count: number;
     last_evaluated_at: string | null;
     last_evaluation_trigger: string | null;
+    assessed_at?: string | null;
+    evaluation_error?: string | null;
   };
-  alerts: Array<{
-    sent_at: string;
-    level: string;
-    message: string;
-    delivery_status?: string;
-  }>;
+  alerts: AlertRecord[];
 }
 
 export interface SimulateResponse {
