@@ -27,6 +27,14 @@ Parameters:
     Description: Turn the 15-minute EventBridge tick on or off.
 
 Globals:
+  HttpApi:
+    # Browser access from the web app: POST /api/risk sends JSON, so the browser asks first (preflight);
+    # API Gateway answers that OPTIONS request itself. Read-only data, no cookies, so any origin is allowed.
+    CorsConfiguration:
+      AllowOrigins: ["*"]
+      AllowMethods: [GET, POST, OPTIONS]
+      AllowHeaders: [content-type]
+      MaxAge: 600
   Function:
     Runtime: python3.12
     Architectures: [arm64]
@@ -149,6 +157,11 @@ Resources:
           Properties:
             Path: /api/trips/{trip_id}/alerts
             Method: GET
+        RiskWhatIf:
+          Type: HttpApi
+          Properties:
+            Path: /api/risk
+            Method: POST
 
   EvaluateTripsLogGroup:
     Type: AWS::Logs::LogGroup
