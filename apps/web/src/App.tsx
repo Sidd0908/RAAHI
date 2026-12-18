@@ -1,10 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ApiError, createTrip, fetchHealth, fetchTrip, simulateTrip } from "./api";
+import {
+  ApiError,
+  createTrip,
+  fetchHealth,
+  fetchTrip,
+  fetchTripAlerts,
+  simulateTrip,
+} from "./api";
 import { AlertHistoryPanel } from "./components/AlertHistoryPanel";
 import { JourneyDashboard } from "./components/JourneyDashboard";
 import { JourneyForm } from "./components/JourneyForm";
 import { SimulatorPanel } from "./components/SimulatorPanel";
 import type {
+  AlertRecord,
   CreateTripPayload,
   HealthResponse,
   SimulateResponse,
@@ -18,6 +26,12 @@ export const App: React.FC = () => {
   const [apiError, setApiError] = useState<string | null>(null);
 
   const [trip, setTrip] = useState<TripResponse | null>(null);
+  const [alerts, setAlerts] = useState<AlertRecord[] | undefined>(undefined);
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [alertsError, setAlertsError] = useState<string | null>(null);
+  const [alertsSource, setAlertsSource] = useState<string | null>(null);
+  const [alertsIntegrationStatus, setAlertsIntegrationStatus] = useState<string | null>(null);
+  const [alertsMessage, setAlertsMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -49,14 +63,43 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  async function loadAlerts(tripId: string, reqGen: number) {
+    setAlertsLoading(true);
+    setAlertsError(null);
+    try {
+      const res = await fetchTripAlerts(tripId);
+      if (reqGen !== activeTripGenRef.current) return;
+      setAlerts(res.alerts);
+      setAlertsSource(res.source ?? null);
+      setAlertsIntegrationStatus(res.integration_status ?? null);
+      setAlertsMessage(res.message ?? null);
+    } catch (err: unknown) {
+      if (reqGen !== activeTripGenRef.current) return;
+      const msg =
+        err instanceof ApiError
+          ? `${err.code}: ${err.message}`
+          : err instanceof Error
+            ? err.message
+            : "Failed to load alerts";
+      setAlertsError(msg);
+    } finally {
+      if (reqGen === activeTripGenRef.current) {
+        setAlertsLoading(false);
+      }
+    }
+  }
+
   async function handleCreateTrip(payload: CreateTripPayload) {
     const reqGen = ++activeTripGenRef.current;
     setSubmitting(true);
     setApiError(null);
+    setAlerts(undefined);
+    setAlertsError(null);
     try {
       const created = await createTrip(payload);
       if (reqGen === activeTripGenRef.current) {
         setTrip(created);
+        void loadAlerts(created.trip_id, reqGen);
       }
     } catch (err: unknown) {
       if (reqGen !== activeTripGenRef.current) {
@@ -91,6 +134,7 @@ export const App: React.FC = () => {
       const res = await simulateTrip(trip.trip_id, payload);
       if (reqGen === activeTripGenRef.current) {
         setTrip(res.trip);
+        void loadAlerts(res.trip.trip_id, reqGen);
       }
       return res;
     } catch (err: unknown) {
@@ -120,6 +164,7 @@ export const App: React.FC = () => {
       const updated = await fetchTrip(trip.trip_id);
       if (reqGen === activeTripGenRef.current) {
         setTrip(updated);
+        void loadAlerts(updated.trip_id, reqGen);
       }
     } catch (err: unknown) {
       if (reqGen === activeTripGenRef.current) {
@@ -167,6 +212,14 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {!healthLoading &&
+          health?.timetable.quality &&
+          health.timetable.quality.broken_trains > health.timetable.quality.placeholder_trains && (
+            <div role="status" className="banner banner-warn">
+              Timetable quality notice: {health.timetable.quality.warnings.join(" ")}
+            </div>
+          )}
+
         {apiError && (
           <div role="alert" className="banner banner-error">
             {apiError}
@@ -207,7 +260,16 @@ export const App: React.FC = () => {
               busy={simulating}
               onSimulate={handleSimulate}
             />
-            <AlertHistoryPanel trip={trip} />
+            <AlertHistoryPanel
+              trip={trip}
+              alerts={alerts}
+              loading={alertsLoading}
+              error={alertsError}
+              source={alertsSource}
+              integrationStatus={alertsIntegrationStatus}
+              message={alertsMessage}
+              onRefreshAlerts={() => loadAlerts(trip.trip_id, activeTripGenRef.current)}
+            />
           </>
         )}
       </main>
