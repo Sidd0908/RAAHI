@@ -110,7 +110,7 @@ Resources:
       FunctionName: !Sub raahi-${Stage}-evaluate-trips
       CodeUri: ../backend/
       Handler: handlers.evaluate_trips.handler
-      Description: Trip evaluation loop (Phase 2); alert decisions come in Phase 3.
+      Description: Trip evaluation and alert loop, RailRadar live feed, alert history and what-if risk.
       # The delay distributions take about 0.5 GB in memory and load in a few seconds on a cold start.
       MemorySize: 1024
       Timeout: 120
@@ -119,14 +119,37 @@ Resources:
           ARTIFACTS_BUCKET: !Ref ArtifactsBucket
           ARTIFACTS_PREFIX: !Ref ArtifactsPrefix
           RAILRADAR_KEY_PARAM: !Sub /raahi/${Stage}/railradar-key,/raahi/${Stage}/railradar-api-key
+      # Least privilege: only the calls the code makes (backend/raahi/intelligence/trip_store.py,
+      # evaluator.py, live_feed.py and handlers/evaluate_trips.py). No Scan, BatchWrite or table admin;
+      # no DeleteItem except the hello-world rollback on FogAlerts.
       Policies:
-        - DynamoDBCrudPolicy: { TableName: !Ref FogTripsTable }
-        - DynamoDBCrudPolicy: { TableName: !Ref FogStatusEventsTable }
-        - DynamoDBCrudPolicy: { TableName: !Ref FogAlertsTable }
-        - SNSPublishMessagePolicy: { TopicName: !GetAtt FogAlertTopic.TopicName }
-        - S3ReadPolicy: { BucketName: !Ref ArtifactsBucket }
-        - SSMParameterReadPolicy:
-            ParameterName: !Sub raahi/${Stage}/railradar-*
+        - Statement:
+            - Sid: TripsReadAndUpdate          # ACTIVE trips by status-index, one trip, assessment/alert-state writes
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt FogTripsTable.Arn
+                - !Sub "${FogTripsTable.Arn}/index/status-index"
+            - Sid: StatusEventsReadAndLiveWrite  # latest status per series; live feed stores RailRadar reports
+              Effect: Allow
+              Action: [dynamodb:Query, dynamodb:PutItem]
+              Resource: !GetAtt FogStatusEventsTable.Arn
+            - Sid: AlertHistory                  # alert rows, history endpoint, hello-world claim and rollback
+              Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:Query, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !GetAtt FogAlertsTable.Arn
+            - Sid: AlertEmail
+              Effect: Allow
+              Action: sns:Publish
+              Resource: !Ref FogAlertTopic
+            - Sid: RiskArtifactsReadOnly         # compiled delay distributions under the artifacts prefix only
+              Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "${ArtifactsBucket.Arn}/${ArtifactsPrefix}*"
+            - Sid: RailRadarKeyReadOnly          # SecureString via the AWS-managed aws/ssm key (no kms grant needed)
+              Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/raahi/${Stage}/railradar-*"
       Events:
         Tick:
           Type: Schedule

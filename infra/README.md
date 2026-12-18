@@ -89,3 +89,18 @@ aws ssm put-parameter --name /raahi/dev/railradar-key --type SecureString --regi
 Then redeploy once (`sam build && sam deploy`) so the function gets read access. Check: invoke `{"action":"evaluate"}`; the result has `live_feed.enabled: true`. Only trips without a `sim_clock` are polled, only while train A is travelling, at most 10 requests per run, and a train is skipped if its live event is under 10 minutes old (the free plan is 500 requests a month). Without the parameter the result says `live_feed.enabled: false` and everything else works as before. To remove the key: `aws ssm delete-parameter --name /raahi/dev/railradar-key --region ap-southeast-2`.
 
 One real response was checked on 2026-12-18 with `RAILRADAR_API_KEY=<key> python scripts/intelligence/check_live_feed.py 13009`; run it again while the train is moving to confirm the fields.
+
+## Permissions (least privilege, Phase 4)
+
+The `evaluate-trips` function gets only the calls its code makes (see `template.yaml`, `Policies`):
+
+| Resource | Allowed | Why |
+|---|---|---|
+| `FogTrips` table and its `status-index` | GetItem, Query, UpdateItem | list ACTIVE trips, read one trip, write the assessment and claim the alert state |
+| `FogStatusEvents` | Query, PutItem | latest status per train run; the live feed stores RailRadar reports |
+| `FogAlerts` | PutItem, Query, UpdateItem, DeleteItem | alert rows and history; DeleteItem only for the hello-world rollback |
+| SNS topic `raahi-<stage>-alerts` | Publish | alert email |
+| Artifacts bucket, `ARTIFACTS_PREFIX*` only | GetObject | compiled delay distributions |
+| SSM `/raahi/<stage>/railradar-*` | GetParameter | RailRadar key (SecureString with the AWS-managed `aws/ssm` key, so no KMS grant is needed) |
+
+Removed compared with the earlier SAM policy templates: Scan, BatchGet/BatchWrite, DeleteItem on FogTrips and FogStatusEvents, PutItem on FogTrips (trips are written by Person 2's API, not this function), table describe calls, S3 ListBucket and reads outside the artifacts prefix, and GetParameters/GetParametersByPath on SSM. If a call ever fails with AccessDenied after a deploy, the CloudWatch log names the action. Add exactly that action, never a wildcard.
