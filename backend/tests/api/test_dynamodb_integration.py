@@ -331,17 +331,19 @@ class DynamoDBIntegrationTests(unittest.TestCase):
         trip_id = created.body["trip_id"]
         raw_item = fake_db.tables["raahi-dev-FogTrips"][(trip_id, None)]
 
-        # Exact match with trip_to_item output
+        # Exact match with trip_to_item output (including initial sim_clock)
         expected_item = trip_to_item(
             trip_id,
             created.body["itinerary"],
             created.body["created_at"],
             email=None,
             status=ACTIVE,
-            sim_clock=None,
+            sim_clock=created.body["evaluated_at"],
             recovery_candidates=created.body["recovery_candidates"],
         )
         self.assertEqual(raw_item, expected_item)
+        self.assertIn("sim_clock", raw_item)
+        self.assertEqual(raw_item["sim_clock"]["S"], created.body["created_at"])
         self.assertEqual(raw_item["status"]["S"], "ACTIVE")
         self.assertNotIn("email", raw_item)
         self.assertTrue(raw_item["created_at"]["S"].endswith("+05:30"))
@@ -807,6 +809,274 @@ class DynamoDBIntegrationTests(unittest.TestCase):
         self.assertEqual(net_res.status_code, 502)
         self.assertEqual(net_res.body["error"], "ALERTS_UPSTREAM_ERROR")
         self.assertNotIn("secret token abc", net_res.body["message"])
+
+    def test_initial_sim_clock_and_source_filtering_for_simulated_and_real_trips(self) -> None:
+        from raahi.api.storage import TripRecord
+        from raahi.intelligence.trip_store import StoredTrip
+        from raahi.journey.simulator import SimulatedStatusRecord, SimulatorState
+
+        tt, si = _make_sample_indices()
+
+        # 1. In-memory mode: newly created trip initializes latest_sim_clock (+05:30 whole seconds)
+        mem_repo = InMemoryTripRepository()
+        mem_svc = RaahiApiService(
+            timetable=tt,
+            station_index=si,
+            repository=mem_repo,
+            compiled_dir=None,
+        )
+        mem_created = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": "HWH",
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                }
+            ),
+            service=mem_svc,
+        )
+        self.assertEqual(mem_created.status_code, 201)
+        mem_tid = mem_created.body["trip_id"]
+        mem_rec = mem_repo.get_trip(mem_tid)
+        assert mem_rec is not None
+        self.assertIsNotNone(mem_rec.latest_sim_clock)
+        assert mem_rec.latest_sim_clock is not None
+        self.assertEqual(mem_rec.latest_sim_clock, sort_key_time(mem_rec.latest_sim_clock))
+        self.assertTrue(mem_rec.latest_sim_clock.endswith("+05:30"))
+
+        # Mixed simulated + live events on simulated trip -> only source="simulated" returned
+        mem_repo.append_status_event(
+            mem_tid,
+            SimulatedStatusRecord(
+                series_key="13009#2026-12-18",
+                delay_min=15,
+                last_station="HWH",
+                reported_at="2026-12-19T17:00:00+05:30",
+                received_at="2026-12-19T17:00:01+05:30",
+                source="simulated",
+            ),
+        )
+        mem_repo.append_status_event(
+            mem_tid,
+            SimulatedStatusRecord(
+                series_key="13009#2026-12-18",
+                delay_min=99,
+                last_station="LKO",
+                reported_at="2026-12-19T17:10:00+05:30",
+                received_at="2026-12-19T17:10:01+05:30",
+                source="live",
+            ),
+        )
+        mem_fetched = dispatch_request(
+            "GET",
+            f"/api/trips/{mem_tid}",
+            query_params={"now": "2026-12-19T17:20:00+05:30"},
+            service=mem_svc,
+        )
+        self.assertEqual(mem_fetched.status_code, 200)
+        self.assertEqual(mem_fetched.body["latest_status"]["source"], "simulated")
+        self.assertEqual(mem_fetched.body["latest_status"]["delay_min"], 15)
+        mem_events = dispatch_request("GET", f"/api/trips/{mem_tid}/events", service=mem_svc)
+        self.assertEqual(mem_events.body["count"], 1)
+        self.assertEqual(mem_events.body["status_events"][0]["source"], "simulated")
+
+        # Real trip in memory (latest_sim_clock=None) excludes simulated events and preserves live
+        real_rec = TripRecord(
+            trip_id="trip-real-mem",
+            created_at="2026-12-18T10:00:00+05:30",
+            email=None,
+            itinerary=mem_created.body["itinerary"],
+            simulator_state=SimulatorState(
+                trip_id="trip-real-mem",
+                series_key="13009#2026-12-18",
+                route_stations=("HWH", "LKO", "BE"),
+                last_station="HWH",
+            ),
+            latest_sim_clock=None,
+        )
+        mem_repo.save_trip(real_rec)
+        mem_repo.append_status_event(
+            "trip-real-mem",
+            SimulatedStatusRecord(
+                series_key="13009#2026-12-18",
+                delay_min=12,
+                last_station="LKO",
+                reported_at="2026-12-19T17:05:00+05:30",
+                received_at="2026-12-19T17:05:01+05:30",
+                source="live",
+            ),
+        )
+        mem_repo.append_status_event(
+            "trip-real-mem",
+            SimulatedStatusRecord(
+                series_key="13009#2026-12-18",
+                delay_min=88,
+                last_station="HWH",
+                reported_at="2026-12-19T17:15:00+05:30",
+                received_at="2026-12-19T17:15:01+05:30",
+                source="simulated",
+            ),
+        )
+        real_mem_events = mem_repo.list_status_events("trip-real-mem")
+        self.assertEqual(len(real_mem_events), 1)
+        self.assertEqual(real_mem_events[0].source, "live")
+        self.assertEqual(real_mem_events[0].delay_min, 12)
+
+        # 2. DynamoDB mode: pagination + source isolation across shared series_key
+        fake_db = _alert_fake_with_env_names()
+        # Force small pagination size (Limit=2) inside fake query to test pagination preservation
+        base_query = fake_db.query
+
+        def paginated_status_query(
+            TableName,
+            KeyConditionExpression,
+            ExpressionAttributeValues,
+            IndexName=None,
+            ExpressionAttributeNames=None,
+            ScanIndexForward=True,
+            Limit=None,  # noqa: ARG001
+            ExclusiveStartKey=None,
+        ):
+            if TableName == "raahi-dev-FogStatusEvents":
+                vals = ExpressionAttributeValues
+                all_items = [
+                    i
+                    for i in fake_db.tables[TableName].values()
+                    if i["series_key"]["S"] == vals[":k"]["S"]
+                    and i["reported_at"]["S"] <= vals[":t"]["S"]
+                ]
+                all_items.sort(key=lambda i: i["reported_at"]["S"], reverse=not ScanIndexForward)
+                start = 0
+                if ExclusiveStartKey:
+                    start = (
+                        next(
+                            idx
+                            for idx, it in enumerate(all_items)
+                            if it["reported_at"]["S"] == ExclusiveStartKey["reported_at"]["S"]
+                        )
+                        + 1
+                    )
+                page = all_items[start : start + 1]
+                out: dict = {"Items": page}
+                if start + len(page) < len(all_items):
+                    out["LastEvaluatedKey"] = {
+                        "series_key": page[-1]["series_key"],
+                        "reported_at": page[-1]["reported_at"],
+                    }
+                return out
+            return base_query(
+                TableName=TableName,
+                KeyConditionExpression=KeyConditionExpression,
+                ExpressionAttributeValues=ExpressionAttributeValues,
+                IndexName=IndexName,
+                ExpressionAttributeNames=ExpressionAttributeNames,
+                ScanIndexForward=ScanIndexForward,
+                Limit=Limit,
+                ExclusiveStartKey=ExclusiveStartKey,
+            )
+
+        fake_db.query = paginated_status_query  # type: ignore[method-assign]
+
+        ddb_repo = DynamoDBTripRepository(
+            trips_table="raahi-dev-FogTrips",
+            status_table="raahi-dev-FogStatusEvents",
+            alerts_table="raahi-dev-FogAlerts",
+            dynamodb_client=fake_db,
+        )
+        ddb_svc = RaahiApiService(
+            timetable=tt,
+            station_index=si,
+            repository=ddb_repo,
+            events_client=FakeEventBridge(),
+            compiled_dir=None,
+        )
+
+        # Create simulated trip via API -> sim_clock initialized -> StoredTrip.status_source == "simulated"
+        sim_created = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": "HWH",
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                }
+            ),
+            service=ddb_svc,
+        )
+        self.assertEqual(sim_created.status_code, 201)
+        sim_tid = sim_created.body["trip_id"]
+        stored_sim = StoredTrip.from_item(fake_db.tables["raahi-dev-FogTrips"][(sim_tid, None)])
+        self.assertEqual(stored_sim.status_source, "simulated")
+
+        # Also put a real (live) trip without sim_clock on the same series_key
+        ddb_repo.store.put_trip(
+            trip_to_item(
+                "trip-live-ddb",
+                sim_created.body["itinerary"],
+                "2026-12-18T10:00:00+05:30",
+                sim_clock=None,
+            )
+        )
+
+        # Write mixed simulated + live events into FogStatusEvents for same series_key
+        ddb_repo.store.put_status_event(
+            StatusEvent(
+                series_key="13009#2026-12-18",
+                delay_min=20,
+                last_station="HWH",
+                reported_at="2026-12-19T18:00:00+05:30",
+                received_at="2026-12-19T18:00:01+05:30",
+                source="simulated",
+            )
+        )
+        ddb_repo.store.put_status_event(
+            StatusEvent(
+                series_key="13009#2026-12-18",
+                delay_min=5,
+                last_station="LKO",
+                reported_at="2026-12-19T18:10:00+05:30",
+                received_at="2026-12-19T18:10:01+05:30",
+                source="live",
+            )
+        )
+        ddb_repo.store.put_status_event(
+            StatusEvent(
+                series_key="13009#2026-12-18",
+                delay_min=35,
+                last_station="LKO",
+                reported_at="2026-12-19T18:20:00+05:30",
+                received_at="2026-12-19T18:20:01+05:30",
+                source="simulated",
+            )
+        )
+        ddb_repo.update_sim_clock(sim_tid, "2026-12-19T18:30:00+05:30")
+
+        # Simulated trip sees ONLY source="simulated" in chronological order (20 -> 35)
+        sim_view = dispatch_request("GET", f"/api/trips/{sim_tid}", service=ddb_svc)
+        self.assertEqual(sim_view.status_code, 200)
+        self.assertEqual(sim_view.body["latest_status"]["source"], "simulated")
+        self.assertEqual(sim_view.body["latest_status"]["delay_min"], 35)
+        sim_ev_resp = dispatch_request("GET", f"/api/trips/{sim_tid}/events", service=ddb_svc)
+        self.assertEqual([e["delay_min"] for e in sim_ev_resp.body["status_events"]], [20, 35])
+        self.assertTrue(all(e["source"] == "simulated" for e in sim_ev_resp.body["status_events"]))
+
+        # Real trip sees ONLY live event (delay 5, source="live") and ignores simulated events
+        live_view = dispatch_request("GET", "/api/trips/trip-live-ddb", service=ddb_svc)
+        self.assertEqual(live_view.status_code, 200)
+        self.assertEqual(live_view.body["latest_status"]["source"], "live")
+        self.assertEqual(live_view.body["latest_status"]["delay_min"], 5)
+        live_ev_resp = dispatch_request("GET", "/api/trips/trip-live-ddb/events", service=ddb_svc)
+        self.assertEqual(live_ev_resp.body["count"], 1)
+        self.assertEqual(live_ev_resp.body["status_events"][0]["source"], "live")
 
 
 if __name__ == "__main__":
