@@ -77,3 +77,15 @@ Check it:
 1. `sam remote invoke EvaluateTripsFunction --stack-name raahi-dev --event '{"action": "evaluate"}'` returns `artifacts_loaded: true` (with no trips yet, `trips_seen: 0`).
 2. Put a test trip and a status event with the codecs in `trip_store.py`, invoke again, and read the trip: `latest_assessment` holds a RiskAssessment with `sample_count_n` and quantiles.
 3. `sam logs` shows `evaluation_run` and `trip_assessed` lines.
+
+## Live status feed (Person 1)
+
+Before each scheduled evaluation the Lambda can fetch each watched train's real delay from RailRadar and store it as a `live` status event (`backend/raahi/intelligence/live_feed.py`). It is off until the API key exists in AWS. The key lives in SSM Parameter Store as a SecureString named `/raahi/<stage>/railradar-key` (the name `/raahi/<stage>/railradar-api-key` also works), never in the template, the repository or chat. Create it yourself, from a terminal signed in with `aws login`:
+
+```
+aws ssm put-parameter --name /raahi/dev/railradar-key --type SecureString --region ap-southeast-2 --value "<your key>"
+```
+
+Then redeploy once (`sam build && sam deploy`) so the function gets read access. Check: invoke `{"action":"evaluate"}`; the result has `live_feed.enabled: true`. Only trips without a `sim_clock` are polled, only while train A is travelling, at most 10 requests per run, and a train is skipped if its live event is under 10 minutes old (the free plan is 500 requests a month). Without the parameter the result says `live_feed.enabled: false` and everything else works as before. To remove the key: `aws ssm delete-parameter --name /raahi/dev/railradar-key --region ap-southeast-2`.
+
+One real response was checked on 2026-12-18 with `RAILRADAR_API_KEY=<key> python scripts/intelligence/check_live_feed.py 13009`; run it again while the train is moving to confirm the fields.
