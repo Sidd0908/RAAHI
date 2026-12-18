@@ -119,8 +119,19 @@ def plan_recovery(candidates: Iterable[dict] | None, arrival: datetime, min_buff
     if candidates is None:
         return RecoveryPlan(note="next services unavailable: no onward schedule stored for this trip")
     earliest = arrival + timedelta(minutes=min_buffer_min)
-    ok = sorted((c for c in candidates if to_datetime(c["departure"]) >= earliest),
-                key=lambda c: to_datetime(c["departure"]))[:limit]
+    ordered = sorted((c for c in candidates if to_datetime(c["departure"]) >= earliest),
+                     key=lambda c: (to_datetime(c["departure"]), str(c["train_number"])))
+    # Trains with identical departure and arrival times share one slot. The timetable has no running
+    # days, and such pairs are usually different-day services on the same path (e.g. weekly 19408
+    # and 20940 via Bareilly), so listing both as two options would offer one slot twice.
+    ok: list[dict] = []
+    for c in ordered:
+        twin = next((s for s in ok if to_datetime(s["departure"]) == to_datetime(c["departure"])
+                     and str(s.get("arrival")) == str(c.get("arrival"))), None)
+        if twin is not None:
+            twin["same_times_as"] = [*twin.get("same_times_as", []), c["train_number"]]
+        elif len(ok) < limit:
+            ok.append(dict(c))
     if not ok:
         return RecoveryPlan(note="no onward service found in the stored schedule after the expected arrival")
     deadline = to_datetime(ok[0]["departure"]) - timedelta(minutes=min_buffer_min)
@@ -223,6 +234,15 @@ def _pct(p: float | None) -> str:
     return f"{round(p * 100):d}%"
 
 
+def _service_text(s: dict) -> str:
+    text = f"{s['train_number']} dep {_hm(s['departure'])} arr {_hm(s['arrival'])}"
+    twins = s.get("same_times_as") or []
+    if twins:
+        text += (f" (or {' / '.join(twins)}, same times on a different running day; "
+                 f"check which runs on your date)")
+    return text
+
+
 def build_message(kind: str, a: dict, transfer: Transfer, recovery: RecoveryPlan, now: datetime,
                   left: float | None, simulated: bool) -> tuple[str, str]:
     level = a["risk_label"]
@@ -241,9 +261,14 @@ def build_message(kind: str, a: dict, transfer: Transfer, recovery: RecoveryPlan
         if kind == "deadline" and left is not None:
             head = f"Decide in {left:.0f} min. " + head
 
-    lines = [tag + head,
-             f"Train {A} arrives {T} {_hm(transfer.scheduled_arrival)} (scheduled); "
-             f"train {B} leaves {_hm(transfer.scheduled_departure)}."]
+    sched_arr = to_datetime(transfer.scheduled_arrival)
+    arrives = f"Train {A} arrives {T} {_hm(sched_arr)} (scheduled)"
+    if a.get("data_age_min") is not None:            # only from a real status report, never invented
+        exp = expected_arrival(transfer, a)
+        late = round(minutes_between(exp, sched_arr))
+        if late >= 1:
+            arrives += f", expected about {_hm(exp)} ({late} min late)"
+    lines = [tag + head, f"{arrives}; train {B} leaves {_hm(transfer.scheduled_departure)}."]
     if a.get("fallback_level") == "reported_at_transfer":
         lines.append(f"Train {A} has already reported at {T}; the miss chance is {_pct(a['p_miss_typ'])} typical / "
                      f"{_pct(a['p_miss_pess'])} pessimistic, from the connection time alone.")
@@ -253,6 +278,9 @@ def build_message(kind: str, a: dict, transfer: Transfer, recovery: RecoveryPlan
     else:
         lines.append(f"P(miss) unavailable, based on slack only (pessimistic slack "
                      f"{a.get('slack_pess_min')} min).")
+    conf = (a.get("confidence") or {}).get("text")
+    if conf and a.get("fallback_level") != "reported_at_transfer":
+        lines.append(f"Confidence: {conf}")
     src = (a.get("assumptions") or {}).get("status_source", "none")
     if a.get("data_age_min") is None:
         lines.append("Data: no status received for this train (silent).")
@@ -261,8 +289,7 @@ def build_message(kind: str, a: dict, transfer: Transfer, recovery: RecoveryPlan
     if kind != "all_clear":
         if recovery.next_services:
             lines.append("Next from " + T + ": " + "; ".join(
-                f"{s['train_number']} dep {_hm(s['departure'])} arr {_hm(s['arrival'])}"
-                for s in recovery.next_services) + ".")
+                _service_text(s) for s in recovery.next_services) + ".")
         else:
             lines.append(f"Next services: none found ({recovery.note}).")
         if recovery.decision_deadline:

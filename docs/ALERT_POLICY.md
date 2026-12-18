@@ -48,13 +48,15 @@ A run that crashes between the claim and the publish loses that one alert; the n
 
 ## What every alert says (section 2.5)
 
-Level and headline; both trains with scheduled times at the transfer station; typical and pessimistic miss chance with N and the fallback level (or the slack-only line); data age, staleness and source; the next two services from the transfer station, or "none found" with the reason; the decision deadline, or why it is unavailable; the buffer and staleness assumptions; and a one-line disclaimer (decision support only, no booking, no seat confirmation). A simulated status puts `[SIMULATED]` at the start of the subject and the body.
+Level and headline; both trains with scheduled times at the transfer station, plus train A's expected arrival ("expected about 23:33 (75 min late)") when a status report exists and it is at least 1 minute late (never shown without a report); typical and pessimistic miss chance with N and the fallback level (or the slack-only line); a plain-language confidence line from `RiskAssessment.confidence` ("Based on 30 past runs of this train on this stretch", or "Limited history for this route"), shown only when the assessment carries one; data age, staleness and source; the next two services from the transfer station, or "none found" with the reason; the decision deadline, or why it is unavailable; the buffer and staleness assumptions; and a one-line disclaimer (decision support only, no booking, no seat confirmation). A simulated status puts `[SIMULATED]` at the start of the subject and the body.
 
 The text is a fixed template filled from verified values. Nothing in it is generated, so it cannot invent a delay, a train or a route.
 
 ## Where next services come from
 
 The API stores `recovery_candidates` on the trip (onward services from Person 2's `find_next_services`, with a wide look-ahead). The evaluator re-filters them against the **expected** arrival (scheduled arrival plus the median predicted arrival delay) on every run, so the list and the deadline move as the delay grows. The decision deadline is the first service's departure minus the minimum buffer, the same rule as `calculate_decision_deadline`.
+
+Trains with identical departure and arrival times share one slot (`same_times_as` lists the others), and the message says "same times on a different running day; check which runs on your date". The timetable has no running days, and such pairs are usually different-day services on the same path: 19408 (from Varanasi) and 20940 (from Sultanpur) both leave Bareilly at 01:15 and reach Delhi at 06:05, but the Sep 2024 delay data has 19408 only on Saturdays and 20940 only on Wednesdays. Without this, the alert could offer one slot twice.
 
 ## Tuning log
 

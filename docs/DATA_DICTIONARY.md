@@ -52,7 +52,7 @@ Flag counts: station_known = 0 on 30 rows, on_route = 0 on 62 rows, tt_placehold
 
 ### Cleaning rules
 
-- **R1** Schedule comes from the delay file, not the timetable (timetable has placeholder times for 341 trains).
+- **R1** Schedule comes from the delay file, not the timetable (timetable has placeholder times for 341 trains). The trip validator (Person 2) rejects these trains with `PLACEHOLDER_SCHEDULE`, and the next-service lookup skips them, so no risk or alert is ever based on a broken schedule. Both teams detect the same 341 trains (checked by `backend/tests/intelligence/test_placeholder_trains.py`).
 - **R2** Timetable order repaired: stops ordered by (distance, serial), first occurrence of a station kept.
 - **R3** Stop order within a run is the delay file's row order; validated against R2.
 - **R4** Day offsets: walking the run's scheduled times, a clock time earlier than the previous one starts a new day. Assumption: no hop or halt lasts 24 hours or more.

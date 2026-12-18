@@ -56,6 +56,7 @@ Returned by `assess_transfer()` in `backend/raahi/intelligence/risk.py`. A full 
 | `scenario_applied` | boolean | True when a what-if delay (e.g. Fog Scenario) was added |
 | `is_simulated` | boolean | True when the status came from the simulator; the UI must label it |
 | `data_timestamp` | ISO 8601 \| null | `reported_at` of the status used |
+| `confidence` | object | **Draft addition, for Person 2 to confirm.** `{label, text}`: how much history stands behind P(miss), in plain words for the UI. `label` is `strong` (this train, this stretch, N of 20 or more), `moderate` (this train with a small N, or other trains into this station), `limited` (zone or network-wide history), `none` (no probability) or `not_needed` (train already at the transfer station). `text` is safe to show as is |
 
 ### AlertDecision (Person 1, draft)
 
@@ -69,7 +70,7 @@ Returned by `decide_alert()` (`backend/raahi/intelligence/alert_policy.py`). Rul
 | `kind` | `escalation` \| `deadline` \| `silent_feed` \| `all_clear` \| null | Why it is sent; null when `send` is false. The silent-feed notice and all-clear are kinds, not extra levels, so `level` keeps the four-value scale |
 | `reason` | string | Plain-language rule that decided it (sent or not) |
 | `subject`, `message` | string | Email subject and body; both start with `[SIMULATED]` when the status is simulated. Empty when `send` is false |
-| `next_services` | object[] | Up to two `{train_number, departure, arrival, ...}` from `FogTrips.recovery_candidates`; empty list with a "none found" line in the message when there are none |
+| `next_services` | object[] | Up to two `{train_number, departure, arrival, ...}` from `FogTrips.recovery_candidates`, plus optional `same_times_as` (list of train numbers with identical times, shown in the same slot); empty list with a "none found" line in the message when there are none |
 | `decision_deadline` | ISO 8601 \| null | First next service's departure minus the minimum buffer, or null with the reason in `message` |
 | `dedupe_key` | string | `<trip_id>#<kind or none>#<level>#v<state version>` |
 | `is_simulated` | boolean | |
@@ -89,7 +90,7 @@ The evaluator reads what the API and the simulator write, so the stored formats 
 | `created_at` | S | API | |
 | `email` | S | API | optional |
 | `itinerary` | S | API | JSON of `ValidatedItinerary.to_dict()`: `leg_a.series_key` and `transfer` (with `buffer_profile`) are read |
-| `sim_clock` | S | API / simulator | optional; when set, the evaluator uses it as "now" and ignores status reported after it |
+| `sim_clock` | S | API / simulator | optional; when set, the evaluator uses it as "now" and ignores status reported after it. It also marks the trip as simulated: a trip with `sim_clock` reads only `source = "simulated"` status reports, a trip without it reads only `source = "live"` reports (both share the same `series_key`), and only trips without it are polled by the live feed. Set it when the trip is created, not at the first simulate call |
 | `recovery_candidates` | S | API | optional JSON list `[{train_number, train_name, departure, arrival}]` of onward services from the transfer station, from `find_next_services` at creation (use a wide look-ahead, e.g. 12 h, and a larger `limit` than 2). The evaluator picks the first two that leave at least the minimum buffer after the *expected* arrival, and derives the decision deadline from them. Without it, alerts say next services are unavailable. |
 | `ttl` | N | API | optional epoch seconds |
 | `latest_assessment` | S | evaluator | JSON `RiskAssessment` |

@@ -80,7 +80,7 @@ def evaluate_trip(store: TripStore, item: dict, distributions: DelayDistribution
         if distributions is None:
             raise RuntimeError("risk artifacts unavailable; no assessment written")
         now = trip.sim_clock or sort_key_time(wall_now)
-        status = store.latest_status(trip.arriving_series_key(), now)
+        status = store.latest_status(trip.arriving_series_key(), now, source=trip.status_source)
         transfer = trip.transfer()
         assessment = assess_transfer(transfer, status, now, distributions)
     except Exception as exc:  # one bad trip must not stop the loop

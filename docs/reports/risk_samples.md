@@ -87,6 +87,10 @@ Status source is `simulated`, so `is_simulated` is true.
   },
   "scenario_applied": false,
   "is_simulated": true,
-  "data_timestamp": "2026-12-18T11:44:00+05:30"
+  "data_timestamp": "2026-12-18T11:44:00+05:30",
+  "confidence": {
+    "label": "moderate",
+    "text": "Based on 467 past trips of other trains into this station (Sep 2024); this train has too few runs of its own."
+  }
 }
 ```

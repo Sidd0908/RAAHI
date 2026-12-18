@@ -140,6 +140,11 @@ class StoredTrip:
                    alert_version=int(item.get("alert_version", {}).get("N", "0")),
                    recovery_candidates=json.loads(rc) if rc else None)
 
+    @property
+    def status_source(self) -> str:
+        """Which status reports this trip reads: "simulated" for a trip with a sim clock, else "live"."""
+        return "simulated" if self.sim_clock else "live"
+
     def transfer(self) -> Transfer:
         """The itinerary's transfer as the risk library's ``Transfer``."""
         t = self.itinerary["transfer"]
@@ -184,14 +189,23 @@ class TripStore:
         return self.db.get_item(TableName=self.trips_table, Key={"trip_id": {"S": trip_id}},
                                 ConsistentRead=True).get("Item")
 
-    def latest_status(self, series_key: str, as_of: datetime | str) -> StatusEvent | None:
-        """Newest status event reported at or before ``as_of`` (events from the future are ignored)."""
-        resp = self.db.query(TableName=self.status_table,
-                             KeyConditionExpression="series_key = :k AND reported_at <= :t",
-                             ExpressionAttributeValues={":k": {"S": series_key}, ":t": {"S": sort_key_time(as_of)}},
-                             ScanIndexForward=False, Limit=1)
-        items = resp.get("Items", [])
-        return item_to_status_event(items[0]) if items else None
+    def latest_status(self, series_key: str, as_of: datetime | str,
+                      source: str | None = None) -> StatusEvent | None:
+        """Newest status event reported at or before ``as_of`` (events from the future are ignored).
+        With ``source`` ("simulated" or "live"), only events from that source count, so a simulated
+        report never reaches a real trip and a live report never reaches a simulated one."""
+        kwargs = {"TableName": self.status_table,
+                  "KeyConditionExpression": "series_key = :k AND reported_at <= :t",
+                  "ExpressionAttributeValues": {":k": {"S": series_key}, ":t": {"S": sort_key_time(as_of)}},
+                  "ScanIndexForward": False, "Limit": 1 if source is None else 25}
+        while True:
+            resp = self.db.query(**kwargs)
+            for it in resp.get("Items", []):
+                if source is None or it.get("source", {}).get("S") == source:
+                    return item_to_status_event(it)
+            if source is None or "LastEvaluatedKey" not in resp:
+                return None
+            kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
 
     def put_status_event(self, ev: StatusEvent, ttl: int | None = None) -> None:
         self.db.put_item(TableName=self.status_table, Item=status_event_to_item(ev, ttl))
