@@ -3,6 +3,8 @@ import type { TripResponse } from "../types";
 
 interface JourneyDashboardProps {
   trip: TripResponse;
+  refreshing?: boolean;
+  onRefresh?: () => Promise<void>;
 }
 
 function formatIst(iso: string | null): string {
@@ -14,7 +16,11 @@ function formatIst(iso: string | null): string {
   return iso;
 }
 
-export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({ trip }) => {
+export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
+  trip,
+  refreshing = false,
+  onRefresh,
+}) => {
   const { leg_a, leg_b, transfer } = trip.itinerary;
   const status = trip.latest_status;
   const isSimulated = Boolean(
@@ -45,6 +51,16 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({ trip }) => {
             <span className={`badge badge-risk-${trip.risk_assessment.risk_label.toLowerCase()}`}>
               Risk: {trip.risk_assessment.risk_label}
             </span>
+          )}
+          {onRefresh && (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={refreshing}
+              onClick={() => void onRefresh()}
+            >
+              {refreshing ? "Refreshing..." : "Refresh Trip"}
+            </button>
           )}
         </div>
       </div>

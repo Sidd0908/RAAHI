@@ -385,4 +385,130 @@ describe("RAAHI Web App", () => {
       /Station API unreachable/i,
     );
   });
+
+  it("displays empty recovery results, recorded status events, and refreshes trip via GET", async () => {
+    const emptyRecoveryTrip: TripResponse = {
+      ...SAMPLE_TRIP,
+      trip_id: "trip-empty-rec",
+      next_services: [],
+      next_services_message: "None found: no feasible onward service from BE to DLI within 12h.",
+      decision_deadline: null,
+      decision_deadline_assumption:
+        "No decision deadline available because no feasible recovery service was found.",
+    };
+    const refreshedTrip: TripResponse = {
+      ...emptyRecoveryTrip,
+      evaluated_at: "2026-12-19T20:00:00+05:30",
+      latest_status: {
+        series_key: "13009#2026-12-18",
+        delay_min: 15,
+        last_station: "HWH",
+        reported_at: "2026-12-19T19:45:00+05:30",
+        received_at: "2026-12-19T19:45:01+05:30",
+        source: "simulated",
+      },
+      data_age_min: 15,
+      simulator: {
+        ...emptyRecoveryTrip.simulator,
+        storage_mode: "in_memory",
+        status_events: [
+          {
+            series_key: "13009#2026-12-18",
+            delay_min: 15,
+            last_station: "HWH",
+            reported_at: "2026-12-19T19:45:00+05:30",
+            received_at: "2026-12-19T19:45:01+05:30",
+            source: "simulated",
+          },
+        ],
+      },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return new Response(JSON.stringify(HEALTH_OK), { status: 200 });
+        }
+        if (url.endsWith("/api/trips") && init?.method === "POST") {
+          return new Response(JSON.stringify(emptyRecoveryTrip), { status: 201 });
+        }
+        if (url.endsWith("/api/trips/trip-empty-rec")) {
+          return new Response(JSON.stringify(refreshedTrip), { status: 200 });
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+    expect(
+      await screen.findByText(/None found: no feasible onward service from BE to DLI/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/No decision deadline available because no feasible recovery service was found/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh Trip/i }));
+    expect(await screen.findByText(/Recorded Simulated Status Events \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Evaluated at: 2026-12-19 20:00 IST/i)).toBeInTheDocument();
+  });
+
+  it("prevents stale refresh from overwriting a newly created trip and validates delay input", async () => {
+    const trip1 = { ...SAMPLE_TRIP, trip_id: "trip-first" };
+    const trip2 = { ...SAMPLE_TRIP, trip_id: "trip-second" };
+    let resolveSlowRefresh!: (res: Response) => void;
+    const slowRefreshPromise = new Promise<Response>((resolve) => {
+      resolveSlowRefresh = resolve;
+    });
+
+    let postCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return Promise.resolve(new Response(JSON.stringify(HEALTH_OK), { status: 200 }));
+        }
+        if (url.endsWith("/api/trips") && init?.method === "POST") {
+          postCount += 1;
+          return Promise.resolve(
+            new Response(JSON.stringify(postCount === 1 ? trip1 : trip2), { status: 201 }),
+          );
+        }
+        if (url.endsWith("/api/trips/trip-first")) {
+          return slowRefreshPromise;
+        }
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+    await screen.findByText(/Trip ID: trip-first/i);
+
+    // Invalid decimal injected delay triggers visible SimulatorPanel error
+    const delayInput = screen.getByLabelText(/Injected Delay Delta/i) as HTMLInputElement;
+    fireEvent.change(delayInput, { target: { value: "12.5" } });
+    fireEvent.click(screen.getByRole("button", { name: /Inject Delay Spike/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Injected delay delta must be a whole number of minutes/i,
+    );
+
+    // Start refresh on trip-first, then immediately create trip-second before refresh resolves
+    fireEvent.click(screen.getByRole("button", { name: /Refresh Trip/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+    await screen.findByText(/Trip ID: trip-second/i);
+
+    resolveSlowRefresh(new Response(JSON.stringify(trip1), { status: 200 }));
+    await waitFor(() => {
+      expect(screen.getByText(/Trip ID: trip-second/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Trip ID: trip-first/i)).not.toBeInTheDocument();
+    });
+  });
 });

@@ -52,7 +52,7 @@ export const SimulatorPanel: React.FC<SimulatorPanelProps> = ({
       parsedDelay = num;
     }
 
-    const nextOffset = simClockOffsetMin + 15;
+    const nextOffset = Math.max(simClockOffsetMin, trip.simulator.tick_count * 15) + 15;
     const simIso = getSyntheticIso(nextOffset);
 
     const payload: {
@@ -151,8 +151,23 @@ export const SimulatorPanel: React.FC<SimulatorPanelProps> = ({
 
       <div className="muted sim-meta">
         Ticks: {trip.simulator.tick_count} | Emitted events: {trip.simulator.emitted_count} |
-        Local DisruptionInjected evaluations: {trip.evaluation_meta.evaluation_count}
+        Local DisruptionInjected evaluations: {trip.evaluation_meta.evaluation_count} | Store:{" "}
+        {trip.simulator.storage_mode ?? "in_memory"} (non-durable)
       </div>
+
+      {trip.simulator.status_events && trip.simulator.status_events.length > 0 && (
+        <div className="subcard">
+          <h3>Recorded Simulated Status Events ({trip.simulator.status_events.length})</h3>
+          <ul className="services-list">
+            {[...trip.simulator.status_events].reverse().slice(0, 5).map((evt, idx) => (
+              <li key={`${evt.reported_at}-${idx}`}>
+                <code>{evt.series_key}</code> — <strong>{evt.delay_min} min</strong> at{" "}
+                <strong>{evt.last_station}</strong> ({evt.reported_at}, source: {evt.source})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 };

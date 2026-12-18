@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { ApiError, createTrip, fetchHealth, simulateTrip } from "./api";
+import React, { useEffect, useRef, useState } from "react";
+import { ApiError, createTrip, fetchHealth, fetchTrip, simulateTrip } from "./api";
 import { AlertHistoryPanel } from "./components/AlertHistoryPanel";
 import { JourneyDashboard } from "./components/JourneyDashboard";
 import { JourneyForm } from "./components/JourneyForm";
@@ -20,6 +20,8 @@ export const App: React.FC = () => {
   const [trip, setTrip] = useState<TripResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [simulating, setSimulating] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const activeTripGenRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,19 +50,27 @@ export const App: React.FC = () => {
   }, []);
 
   async function handleCreateTrip(payload: CreateTripPayload) {
+    const reqGen = ++activeTripGenRef.current;
     setSubmitting(true);
     setApiError(null);
     try {
       const created = await createTrip(payload);
-      setTrip(created);
+      if (reqGen === activeTripGenRef.current) {
+        setTrip(created);
+      }
     } catch (err: unknown) {
+      if (reqGen !== activeTripGenRef.current) {
+        return;
+      }
       if (err instanceof ApiError) {
         setApiError(`${err.code}: ${err.message}`);
       } else {
         setApiError(err instanceof Error ? err.message : "Failed to create journey");
       }
     } finally {
-      setSubmitting(false);
+      if (reqGen === activeTripGenRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -74,23 +84,57 @@ export const App: React.FC = () => {
     if (!trip) {
       throw new Error("No active trip");
     }
+    const reqGen = activeTripGenRef.current;
     setSimulating(true);
     setApiError(null);
     try {
       const res = await simulateTrip(trip.trip_id, payload);
-      setTrip(res.trip);
+      if (reqGen === activeTripGenRef.current) {
+        setTrip(res.trip);
+      }
       return res;
     } catch (err: unknown) {
-      const msg =
-        err instanceof ApiError
-          ? `${err.code}: ${err.message}`
-          : err instanceof Error
-            ? err.message
-            : "Simulation request failed";
-      setApiError(msg);
+      if (reqGen === activeTripGenRef.current) {
+        const msg =
+          err instanceof ApiError
+            ? `${err.code}: ${err.message}`
+            : err instanceof Error
+              ? err.message
+              : "Simulation request failed";
+        setApiError(msg);
+      }
       throw err;
     } finally {
-      setSimulating(false);
+      if (reqGen === activeTripGenRef.current) {
+        setSimulating(false);
+      }
+    }
+  }
+
+  async function handleRefreshTrip() {
+    if (!trip) return;
+    const reqGen = activeTripGenRef.current;
+    setRefreshing(true);
+    setApiError(null);
+    try {
+      const updated = await fetchTrip(trip.trip_id);
+      if (reqGen === activeTripGenRef.current) {
+        setTrip(updated);
+      }
+    } catch (err: unknown) {
+      if (reqGen === activeTripGenRef.current) {
+        const msg =
+          err instanceof ApiError
+            ? `${err.code}: ${err.message}`
+            : err instanceof Error
+              ? err.message
+              : "Failed to refresh trip";
+        setApiError(msg);
+      }
+    } finally {
+      if (reqGen === activeTripGenRef.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -152,7 +196,11 @@ export const App: React.FC = () => {
 
         {trip && (
           <>
-            <JourneyDashboard trip={trip} />
+            <JourneyDashboard
+              trip={trip}
+              refreshing={refreshing}
+              onRefresh={handleRefreshTrip}
+            />
             <SimulatorPanel
               key={trip.trip_id}
               trip={trip}
