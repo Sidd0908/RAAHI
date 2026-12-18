@@ -141,6 +141,11 @@ Resources:
           Properties:
             Path: /health
             Method: GET
+        AlertHistory:
+          Type: HttpApi
+          Properties:
+            Path: /api/trips/{trip_id}/alerts
+            Method: GET
 
   EvaluateTripsLogGroup:
     Type: AWS::Logs::LogGroup

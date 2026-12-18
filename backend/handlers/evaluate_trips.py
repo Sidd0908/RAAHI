@@ -1,9 +1,10 @@
 """evaluate_trips Lambda (Person 1).
 
-Phase 2: the evaluation loop. Every 15 minutes (EventBridge schedule) it reads each ACTIVE
-trip from FogTrips, the latest status of train A from FogStatusEvents, runs
-``assess_transfer`` and writes the RiskAssessment back to the trip
-(``raahi.intelligence.evaluator``). Alert decisions and SNS sending come in Phase 3.
+Phase 2 and 3: the evaluation and alert loop. Every 15 minutes (EventBridge schedule) it
+reads each ACTIVE trip from FogTrips, the latest status of train A from FogStatusEvents,
+runs ``assess_transfer`` and writes the RiskAssessment back to the trip, then applies the
+alert policy and publishes to SNS when it says send (``raahi.intelligence.evaluator``,
+``raahi.intelligence.alert_policy``, docs/ALERT_POLICY.md).
 
 Events handled:
     * EventBridge schedule (source ``aws.events``): evaluate all ACTIVE trips.
@@ -12,6 +13,7 @@ Events handled:
     * Manual invoke ``{"action": "evaluate"}`` or ``{"action": "evaluate", "trip_id": ...}``.
     * Manual invoke ``{"action": "hello_world"}``: the Phase 1 test email, at most once per
       IST day (conditional write in FogAlerts). The schedule no longer sends it.
+    * API Gateway GET /api/trips/{trip_id}/alerts: alert history, newest first.
     * API Gateway GET /health: names of tables and topic and whether risk artifacts are
       loaded in this container; sends nothing and loads nothing.
 
@@ -92,7 +94,31 @@ def run_hello_world(now: datetime, source: str) -> dict:
 
 def _store():
     from raahi.intelligence.trip_store import TripStore
-    return TripStore(_client("dynamodb"), os.environ["TRIPS_TABLE"], os.environ["STATUS_TABLE"])
+    return TripStore(_client("dynamodb"), os.environ["TRIPS_TABLE"], os.environ["STATUS_TABLE"],
+                     os.environ.get("ALERTS_TABLE"))
+
+
+def _publisher():
+    """SNS publisher for alerts, or None when no topic is configured (decide only)."""
+    topic_arn = os.environ.get("ALERT_TOPIC_ARN")
+    if not topic_arn:
+        return None
+
+    def publish(subject: str, message: str, attributes: dict) -> str:
+        resp = _client("sns").publish(
+            TopicArn=topic_arn, Subject=subject[:100], Message=message,
+            MessageAttributes={k: {"DataType": "String", "StringValue": str(v)} for k, v in attributes.items()})
+        return resp.get("MessageId", "")
+    return publish
+
+
+def alert_history_response(trip_id: str) -> dict:
+    """GET /api/trips/{trip_id}/alerts: rows from FogAlerts, newest first (docs/API_CONTRACTS.md)."""
+    from raahi.intelligence.config import DEFAULT_ALERT_CONFIG
+    rows = _store().alert_history(trip_id, DEFAULT_ALERT_CONFIG.history_limit)
+    body = {"trip_id": trip_id, "count": len(rows), "alerts": rows}
+    return {"statusCode": 200, "headers": {"content-type": "application/json",
+                                           "access-control-allow-origin": "*"}, "body": json.dumps(body)}
 
 
 def _load_artifacts():
@@ -118,7 +144,9 @@ def run_evaluation(now: datetime, trip_id: str | None, trigger: str) -> dict:
     from raahi.intelligence.evaluator import evaluate_one, evaluate_trips
     dist = _distributions()
     store = _store()
-    summary = evaluate_one(store, trip_id, dist, now) if trip_id else evaluate_trips(store, dist, now)
+    publish = _publisher()
+    summary = (evaluate_one(store, trip_id, dist, now, publish) if trip_id
+               else evaluate_trips(store, dist, now, publish=publish))
     out = summary.to_dict()
     out.update({"trigger": trigger, "artifacts_loaded": dist is not None})
     if dist is None:
@@ -130,7 +158,10 @@ def run_evaluation(now: datetime, trip_id: str | None, trigger: str) -> dict:
 def handler(event, context=None):
     now = datetime.now(timezone.utc)
     event = event or {}
-    if event.get("requestContext", {}).get("http"):           # API Gateway HTTP API (payload v2)
+    http = event.get("requestContext", {}).get("http")
+    if http and (event.get("pathParameters") or {}).get("trip_id"):   # GET /api/trips/{trip_id}/alerts
+        return alert_history_response(event["pathParameters"]["trip_id"])
+    if http:                                                  # API Gateway HTTP API (payload v2)
         body = {"status": "ok", "service": "raahi-evaluate-trips", "time": now.astimezone(IST).isoformat(),
                 "tables": [os.environ.get(k) for k in ("TRIPS_TABLE", "STATUS_TABLE", "ALERTS_TABLE")],
                 "topic": os.environ.get("ALERT_TOPIC_ARN"),

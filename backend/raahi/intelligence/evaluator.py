@@ -1,8 +1,20 @@
-"""Trip evaluation loop (Person 1, Phase 2 skeleton).
+"""Trip evaluation loop (Person 1).
 
 For every ACTIVE trip in FogTrips: read the latest status event of train A from
-FogStatusEvents, run ``assess_transfer`` and write the RiskAssessment back to the trip.
-Alert decisions (``decide_alert``) and SNS sending come in Phase 3.
+FogStatusEvents, run ``assess_transfer``, write the RiskAssessment back to the trip, then
+run the alert policy (``decide_alert``). When it says send:
+
+    1 claim: write the new alert state with a conditional check on ``alert_version``;
+      a second run holding the same version fails here and sends nothing;
+    2 publish to SNS;
+    3 on success append a FogAlerts row (delivery_status published);
+      on failure put the previous alert state back (conditional on the claimed version),
+      so the next tick retries, and append a FogAlerts row with delivery_status failed so
+      the in-app feed still shows the alert.
+
+Claiming before publishing is the only order that stops two concurrent runs (schedule and
+DisruptionInjected) from both sending; the roll-back keeps "state unchanged after a failed
+publish" from roadmap 2.4 rule 6.
 
 Nothing is invented when inputs are missing: a trip with no status gets the library's
 "silent" assessment, and a trip that cannot be assessed (bad itinerary, no risk
@@ -14,13 +26,18 @@ from __future__ import annotations
 import gzip
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Iterable
 
+from raahi.intelligence.alert_policy import AlertState, decide_alert, expected_arrival, plan_recovery
+from raahi.intelligence.config import DEFAULT_ALERT_CONFIG, AlertConfig
 from raahi.intelligence.distributions import DelayDistributions
 from raahi.intelligence.risk import assess_transfer
 from raahi.intelligence.trip_store import StoredTrip, TripStore, sort_key_time
+
+# publish(subject, message, attributes) -> message id; raises on failure
+Publisher = Callable[[str, str, dict], str]
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +52,12 @@ class EvaluationSummary:
     errors: int = 0
     labels: dict[str, int] = field(default_factory=dict)
     error_trips: list[str] = field(default_factory=list)
+    alerts: dict[str, int] = field(default_factory=dict)   # sent, failed, conflict, held, disabled
 
     def to_dict(self) -> dict:
         return {"evaluated_at": self.evaluated_at, "trips_seen": self.trips_seen, "assessed": self.assessed,
-                "errors": self.errors, "labels": self.labels, "error_trips": self.error_trips}
+                "errors": self.errors, "labels": self.labels, "error_trips": self.error_trips,
+                "alerts": self.alerts}
 
 
 def load_distributions_from_s3(s3: Any, bucket: str, prefix: str = "") -> DelayDistributions:
@@ -51,8 +70,10 @@ def load_distributions_from_s3(s3: Any, bucket: str, prefix: str = "") -> DelayD
 
 
 def evaluate_trip(store: TripStore, item: dict, distributions: DelayDistributions | None,
-                  wall_now: datetime) -> tuple[str | None, str | None]:
-    """Assess one trip item and write the result. Returns (risk_label, error)."""
+                  wall_now: datetime, publish: Publisher | None = None,
+                  alert_cfg: AlertConfig = DEFAULT_ALERT_CONFIG) -> tuple[str | None, str | None, str | None]:
+    """Assess one trip item, write the result and apply the alert policy.
+    Returns (risk_label, error, alert_outcome)."""
     trip_id = item.get("trip_id", {}).get("S", "?")
     try:
         trip = StoredTrip.from_item(item)
@@ -60,26 +81,89 @@ def evaluate_trip(store: TripStore, item: dict, distributions: DelayDistribution
             raise RuntimeError("risk artifacts unavailable; no assessment written")
         now = trip.sim_clock or sort_key_time(wall_now)
         status = store.latest_status(trip.arriving_series_key(), now)
-        assessment = assess_transfer(trip.transfer(), status, now, distributions)
+        transfer = trip.transfer()
+        assessment = assess_transfer(transfer, status, now, distributions)
     except Exception as exc:  # one bad trip must not stop the loop
         msg = f"{type(exc).__name__}: {exc}"
         logger.warning(json.dumps({"event": "evaluate_trip_error", "trip_id": trip_id, "error": msg}))
         store.write_error(trip_id, msg, wall_now)
-        return None, msg
-    store.write_assessment(trip.trip_id, assessment.to_dict(), now, wall_now)
+        return None, msg, None
+    a = assessment.to_dict()
+    store.write_assessment(trip.trip_id, a, now, wall_now)
+    outcome = None
+    if store.alerts_table:
+        try:
+            outcome = apply_alert_policy(store, trip, a, now, wall_now, publish, alert_cfg)
+        except Exception as exc:  # the assessment is stored; the alert retries next tick
+            outcome = "error"
+            logger.exception(json.dumps({"event": "alert_error", "trip_id": trip.trip_id,
+                                         "error": f"{type(exc).__name__}: {exc}"}))
     logger.info(json.dumps({"event": "trip_assessed", "trip_id": trip.trip_id, "label": assessment.risk_label,
-                            "p_miss_pess": assessment.p_miss_pess, "staleness": assessment.staleness_state,
-                            "status_found": status is not None, "clock": "sim" if trip.sim_clock else "wall"}))
-    return assessment.risk_label, None
+                            "p_miss_typ": assessment.p_miss_typ, "p_miss_pess": assessment.p_miss_pess,
+                            "data_age_min": assessment.data_age_min, "staleness": assessment.staleness_state,
+                            "status_found": status is not None, "clock": "sim" if trip.sim_clock else "wall",
+                            "alert": outcome}))
+    return assessment.risk_label, None, outcome
+
+
+def _is_conflict(exc: Exception) -> bool:
+    return type(exc).__name__ == "ConditionalCheckFailedException" or "ConditionalCheckFailed" in str(exc)
+
+
+def apply_alert_policy(store: TripStore, trip: StoredTrip, a: dict, now: str, wall_now: datetime,
+                       publish: Publisher | None, cfg: AlertConfig = DEFAULT_ALERT_CONFIG) -> str:
+    """Run decide_alert for one assessed trip and carry out its decision.
+    Returns sent, failed, conflict, quiet or disabled."""
+    transfer = trip.transfer()
+    old = replace(AlertState.from_dict(trip.alert_state), version=trip.alert_version)
+    recovery = plan_recovery(trip.recovery_candidates, expected_arrival(transfer, a),
+                             transfer.buffer_profile.minimum)
+    decision, new = decide_alert(trip.trip_id, a, old, now, transfer, recovery, cfg)
+    d = decision.to_dict()
+    log = {"event": "alert_decision", "trip_id": trip.trip_id, "level": decision.level, "send": decision.send,
+           "kind": decision.kind, "reason": decision.reason, "dedupe_key": decision.dedupe_key}
+    if decision.send and publish is None:
+        logger.info(json.dumps({**log, "result": "disabled"}))
+        return "disabled"                      # no publisher: decide only, keep state so it sends later
+    try:
+        store.write_alert_state(trip.trip_id, new.to_dict(), d, old.version)
+    except Exception as exc:
+        if _is_conflict(exc):
+            logger.info(json.dumps({**log, "result": "conflict"}))
+            return "conflict"                  # another run wrote this version first
+        raise
+    if not decision.send:
+        logger.info(json.dumps({**log, "result": "quiet"}))
+        return "quiet"
+    try:
+        message_id = publish(decision.subject, decision.message,
+                             {"trip_id": trip.trip_id, "level": decision.level, "kind": decision.kind,
+                              "simulated": str(decision.is_simulated).lower()})
+    except Exception as exc:
+        err = f"{type(exc).__name__}: {exc}"
+        back = replace(old, version=new.version + 1)
+        store.write_alert_state(trip.trip_id, back.to_dict(), {**d, "send": False,
+                                "reason": f"publish failed, will retry: {err}"}, new.version)
+        store.put_alert(trip.trip_id, wall_now, d, a, "failed", error=err)
+        logger.warning(json.dumps({**log, "result": "failed", "error": err}))
+        return "failed"
+    store.put_alert(trip.trip_id, wall_now, d, a, "published", message_id=message_id)
+    logger.info(json.dumps({**log, "result": "sent", "message_id": message_id}))
+    return "sent"
 
 
 def evaluate_trips(store: TripStore, distributions: DelayDistributions | None, wall_now: datetime,
-                   items: Iterable[dict] | None = None) -> EvaluationSummary:
+                   items: Iterable[dict] | None = None, publish: Publisher | None = None,
+                   alert_cfg: AlertConfig = DEFAULT_ALERT_CONFIG) -> EvaluationSummary:
     """Evaluate the given trip items, or every ACTIVE trip when ``items`` is None."""
     summary = EvaluationSummary(evaluated_at=sort_key_time(wall_now))
     for item in (store.active_trips() if items is None else items):
         summary.trips_seen += 1
-        label, err = evaluate_trip(store, item, distributions, wall_now)
+        if items is None:   # the status index may not project every attribute; read the full item
+            item = store.get_trip(item["trip_id"]["S"]) or item
+        label, err, alert = evaluate_trip(store, item, distributions, wall_now, publish, alert_cfg)
+        if alert:
+            summary.alerts[alert] = summary.alerts.get(alert, 0) + 1
         if err:
             summary.errors += 1
             summary.error_trips.append(item.get("trip_id", {}).get("S", "?"))
@@ -90,10 +174,12 @@ def evaluate_trips(store: TripStore, distributions: DelayDistributions | None, w
 
 
 def evaluate_one(store: TripStore, trip_id: str, distributions: DelayDistributions | None,
-                 wall_now: datetime) -> EvaluationSummary:
+                 wall_now: datetime, publish: Publisher | None = None,
+                 alert_cfg: AlertConfig = DEFAULT_ALERT_CONFIG) -> EvaluationSummary:
     """Evaluate a single trip now (used by the DisruptionInjected event)."""
     item = store.get_trip(trip_id)
-    return evaluate_trips(store, distributions, wall_now, items=[item] if item else [])
+    return evaluate_trips(store, distributions, wall_now, items=[item] if item else [], publish=publish,
+                          alert_cfg=alert_cfg)
 
 
 class CachedDistributions:

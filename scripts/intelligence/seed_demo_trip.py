@@ -30,6 +30,7 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from raahi.intelligence.risk import StatusEvent  # noqa: E402
 from raahi.intelligence.trip_store import IST, status_event_to_item, trip_to_item  # noqa: E402
+from raahi.journey.recovery import find_next_services  # noqa: E402
 from raahi.journey.station_index import StationIndex  # noqa: E402
 from raahi.journey.timetable_index import TimetableIndex  # noqa: E402
 from raahi.journey.validation import validate_two_leg_journey  # noqa: E402
@@ -73,12 +74,23 @@ def main(argv=None) -> int:
                          last_station=a.station or itinerary["leg_a"]["origin_station"],
                          reported_at=sim_clock - timedelta(minutes=a.report_age),
                          received_at=sim_clock - timedelta(minutes=a.report_age), source="simulated")
-    trip_item = trip_to_item(a.trip_id, itinerary, datetime.now(IST), email=a.email, sim_clock=sim_clock)
+    # Onward services from the transfer station, wide enough that the evaluator can re-pick the next two
+    # as the expected arrival moves (docs/API_CONTRACTS.md, FogTrips.recovery_candidates).
+    tr = itinerary["transfer"]
+    found = find_next_services(timetable, transfer_station=tr["station_code"], expected_arrival=arrival,
+                               min_buffer_min=int(tr["buffer_profile"]["min"]),
+                               destination_station=itinerary["leg_b"]["destination_station"],
+                               exclude_trains={a.train_a, a.train_b}, lookahead_hours=24, limit=8)
+    candidates = [s.to_dict() for s in found.next_services]
+    trip_item = trip_to_item(a.trip_id, itinerary, datetime.now(IST), email=a.email, sim_clock=sim_clock,
+                             recovery_candidates=candidates)
     status_item = status_event_to_item(status)
 
     print(f"Trip {a.trip_id}: {a.train_a} {a.origin}->{a.transfer} arr {arrival.isoformat()}, "
           f"{a.train_b} dep {itinerary['transfer']['scheduled_departure']} "
           f"({itinerary['transfer']['transfer_duration_min']} min)")
+    print(f"{len(candidates)} onward services stored for recovery: "
+          + ", ".join(f"{c['train_number']} dep {c['departure']}" for c in candidates[:4]))
     print(f"Sim clock {sim_clock.isoformat()}; SIMULATED status: {a.delay} min late at "
           f"{status.last_station}, reported {a.report_age} min earlier")
     if a.dry_run:
