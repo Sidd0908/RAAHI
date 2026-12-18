@@ -84,6 +84,11 @@ export interface StatusEvent {
   source: "live" | "simulated" | "static";
 }
 
+export interface RiskConfidence {
+  label: string;
+  text: string;
+}
+
 export interface RiskAssessment {
   transfer_id: string;
   data_age_min: number | null;
@@ -101,6 +106,7 @@ export interface RiskAssessment {
   scenario_applied: boolean;
   is_simulated: boolean;
   data_timestamp: string | null;
+  confidence?: RiskConfidence | null;
 }
 
 export interface NextServiceOption {
