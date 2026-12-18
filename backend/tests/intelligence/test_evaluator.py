@@ -284,6 +284,9 @@ class HandlerRoutingTests(unittest.TestCase):
         handler_mod._artifacts = None
 
     def test_schedule_evaluates_all_and_sends_nothing(self):
+        # No alert topic: decide only. Without this the test would build a real SNS client
+        # whenever boto3 is installed locally (it is always present on Lambda).
+        os.environ.pop("ALERT_TOPIC_ARN", None)
         out = handler_mod.handler({"source": "aws.events", "detail-type": "Scheduled Event"})
         self.assertEqual((out["trigger"], out["assessed"], out["artifacts_loaded"]), ("schedule", 1, True))
         self.assertNotIn("sns", handler_mod._clients)
