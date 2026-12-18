@@ -174,6 +174,56 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(deadline, "2026-12-19T23:50:00+05:30")
         self.assertIn("15011", assumption)
 
+    def test_excludes_booked_train_and_handles_multiday_schedule(self) -> None:
+        multiday_rows = [
+            *self.rows,
+            # Train 15020 starts at HWH (day+0 08:00 AM), passes BE (day+1 11:50 PM),
+            # and reaches DLI (day+2 04:30 AM) — multi-day origin offset.
+            {
+                "stnSerialNumber": "1",
+                "trainNumber": "15020",
+                "trainName": "Multiday Mail",
+                "station_code": "HWH",
+                "station_name": "Howrah",
+                "distance": "0",
+                "arrivalTime": "08:00 AM",
+                "departureTime": "08:00 AM",
+            },
+            {
+                "stnSerialNumber": "2",
+                "trainNumber": "15020",
+                "trainName": "Multiday Mail",
+                "station_code": "BE",
+                "station_name": "Bareilly",
+                "distance": "1200",
+                "arrivalTime": "11:45 PM",
+                "departureTime": "11:50 PM",
+            },
+            {
+                "stnSerialNumber": "3",
+                "trainNumber": "15020",
+                "trainName": "Multiday Mail",
+                "station_code": "DLI",
+                "station_name": "Delhi",
+                "distance": "1450",
+                "arrivalTime": "04:30 AM",
+                "departureTime": "04:30 AM",
+            },
+        ]
+        tt = TimetableIndex.from_rows(multiday_rows)
+        res = find_next_services(
+            tt,
+            transfer_station="BE",
+            destination_station="DLI",
+            expected_arrival="2026-12-19T22:18:00+05:30",
+            min_buffer_min=15,
+            exclude_trains={"14205"},
+            lookahead_hours=12,
+        )
+        self.assertEqual([s.train_number for s in res.next_services], ["15020", "15011"])
+        self.assertEqual(res.next_services[0].departure, "2026-12-19T23:50:00+05:30")
+        self.assertEqual(res.next_services[0].arrival, "2026-12-20T04:30:00+05:30")
+
     def test_real_dataset_bareilly_alternatives_if_present(self) -> None:
         if not DEFAULT_TIMETABLE_CSV.exists():
             self.skipTest("Raw dataset not present locally")
@@ -187,6 +237,53 @@ class RecoveryTests(unittest.TestCase):
         )
         self.assertEqual(len(res.next_services), 2)
         self.assertIsNotNone(res.decision_deadline)
+
+    def test_daytime_and_late_evening_transfers(self) -> None:
+        daytime_rows = [
+            {
+                "stnSerialNumber": "1",
+                "trainNumber": "16001",
+                "trainName": "Daytime Shuttle",
+                "station_code": "BE",
+                "station_name": "Bareilly",
+                "distance": "0",
+                "arrivalTime": "11:15 AM",
+                "departureTime": "11:15 AM",
+            },
+            {
+                "stnSerialNumber": "2",
+                "trainNumber": "16001",
+                "trainName": "Daytime Shuttle",
+                "station_code": "DLI",
+                "station_name": "Delhi",
+                "distance": "244",
+                "arrivalTime": "04:00 PM",
+                "departureTime": "04:00 PM",
+            },
+            *self.rows,
+        ]
+        tt = TimetableIndex.from_rows(daytime_rows)
+        day_res = find_next_services(
+            tt,
+            transfer_station="BE",
+            destination_station="DLI",
+            expected_arrival="2026-12-19T10:30:00+05:30",
+            min_buffer_min=15,
+            lookahead_hours=6,
+        )
+        self.assertEqual([s.train_number for s in day_res.next_services], ["16001"])
+        self.assertEqual(day_res.decision_deadline, "2026-12-19T11:00:00+05:30")
+
+        eve_res = find_next_services(
+            tt,
+            transfer_station="BE",
+            destination_station="DLI",
+            expected_arrival="2026-12-19T21:00:00+05:30",
+            min_buffer_min=15,
+            lookahead_hours=4,
+        )
+        self.assertEqual([s.train_number for s in eve_res.next_services], ["15010", "14205"])
+        self.assertEqual(eve_res.decision_deadline, "2026-12-19T22:10:00+05:30")
 
 
 if __name__ == "__main__":
