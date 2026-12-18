@@ -81,6 +81,10 @@ def to_journey_datetime(travel_date: date | str, minutes_from_origin_day0: int) 
 
 def parse_iso_datetime(value: datetime | str) -> datetime:
     """Parse an ISO 8601 timestamp and require an explicit UTC offset."""
+    if not isinstance(value, (datetime, str)):
+        raise ValueError(
+            f"Timestamp must be an ISO 8601 string or datetime, got {type(value).__name__}"
+        )
     dt = datetime.fromisoformat(value) if isinstance(value, str) else value
     if dt.tzinfo is None:
         raise ValueError(f"Timestamp must be timezone-aware (e.g. +05:30): {value!r}")

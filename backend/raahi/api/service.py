@@ -8,12 +8,13 @@ tables are unavailable.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from raahi.api.storage import InMemoryTripRepository, TripRecord, TripRepository
 from raahi.intelligence.distributions import DelayDistributions
 from raahi.intelligence.risk import assess_transfer
 from raahi.journey.recovery import find_next_services
@@ -53,22 +54,6 @@ def _try_load_distributions(compiled_dir: Path | None) -> DelayDistributions | N
         return None
 
 
-@dataclass
-class TripRecord:
-    """Stored trip state in local/in-memory API mode."""
-
-    trip_id: str
-    created_at: str
-    email: str | None
-    itinerary: dict[str, Any]
-    simulator_state: SimulatorState
-    last_evaluated_at: str | None = None
-    last_evaluation_trigger: str | None = None
-    evaluation_count: int = 0
-    latest_sim_clock: str | None = None
-    alerts: list[dict[str, Any]] = field(default_factory=list)
-
-
 class RaahiApiService:
     """Stateful API facade for local demo and Lambda HTTP handlers."""
 
@@ -78,6 +63,7 @@ class RaahiApiService:
         timetable: TimetableIndex | None = None,
         station_index: StationIndex | None = None,
         distributions: DelayDistributions | None = None,
+        repository: TripRepository | None = None,
         csv_path: Path = DEFAULT_TIMETABLE_CSV,
         zones_path: Path = DEFAULT_ZONES_JSON,
         compiled_dir: Path | None = DEFAULT_COMPILED_DIR,
@@ -90,12 +76,18 @@ class RaahiApiService:
         self._distributions = distributions
         self._distributions_checked = distributions is not None
 
-        self.trips: dict[str, TripRecord] = {}
+        self.repository: TripRepository = repository or InMemoryTripRepository()
         self.dispatcher = LocalEventDispatcher()
         self.dispatcher.subscribe(self._on_disruption_injected)
 
+    @property
+    def trips(self) -> dict[str, TripRecord]:
+        if isinstance(self.repository, InMemoryTripRepository):
+            return self.repository.trips
+        return {t.trip_id: t for t in self.repository.list_trips()}
+
     def _on_disruption_injected(self, event: DisruptionInjectedEvent) -> None:
-        trip = self.trips.get(event.trip_id)
+        trip = self.repository.get_trip(event.trip_id)
         if trip is None:
             return
         trip.last_evaluated_at = event.occurred_at
@@ -142,7 +134,8 @@ class RaahiApiService:
                 "compiled_distributions_available": dist is not None,
                 "compiled_dir": str(self._compiled_dir) if self._compiled_dir else None,
             },
-            "active_trips": len(self.trips),
+            "storage_mode": self.repository.storage_mode,
+            "active_trips": len(self.repository.list_trips()),
         }
 
     def search_stations(self, query: str, limit: int = 20) -> tuple[int, dict[str, Any]]:
@@ -192,7 +185,12 @@ class RaahiApiService:
             "destination_station",
             "travel_date",
         )
-        missing = [k for k in required if not str(payload.get(k, "")).strip()]
+        missing = [
+            k
+            for k in required
+            if payload.get(k) is None
+            or (isinstance(payload.get(k), str) and not payload[k].strip())
+        ]
         if missing:
             return 400, {
                 "error": "MISSING_FIELDS",
@@ -200,11 +198,51 @@ class RaahiApiService:
                 "missing_fields": missing,
             }
 
-        custom_buffer = payload.get("custom_buffer") or payload.get("buffer_profile")
-        transfer_type = str(payload.get("transfer_type") or "different_platform")
-        allow_next_day = bool(payload.get("allow_next_day_transfer", False))
+        non_string = [k for k in required if not isinstance(payload.get(k), str)]
+        if non_string:
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": f"Expected string value for field(s): {', '.join(non_string)}",
+                "fields": non_string,
+            }
+
+        custom_buffer = payload.get("custom_buffer")
+        if custom_buffer is None and "buffer_profile" in payload:
+            custom_buffer = payload.get("buffer_profile")
+
+        raw_transfer_type = payload.get("transfer_type")
+        if raw_transfer_type is None:
+            transfer_type = "different_platform"
+        elif isinstance(raw_transfer_type, str):
+            transfer_type = raw_transfer_type.strip() or "different_platform"
+        else:
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": "transfer_type must be a string",
+            }
+
+        raw_allow_next = payload.get("allow_next_day_transfer", False)
+        if not isinstance(raw_allow_next, bool):
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": "allow_next_day_transfer must be a boolean",
+            }
+        allow_next_day = raw_allow_next
+
         b_dep_date = payload.get("b_departure_date")
-        email = str(payload["email"]).strip() if payload.get("email") else None
+        if b_dep_date is not None and not isinstance(b_dep_date, str):
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": "b_departure_date must be an ISO YYYY-MM-DD string",
+            }
+
+        raw_email = payload.get("email")
+        if raw_email is not None and not isinstance(raw_email, str):
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": "email must be a string",
+            }
+        email = raw_email.strip() if raw_email and raw_email.strip() else None
 
         trip_id = f"trip-{uuid4().hex[:8]}"
         try:
@@ -254,29 +292,52 @@ class RaahiApiService:
             itinerary=validated.to_dict(),
             simulator_state=sim_state,
         )
-        self.trips[trip_id] = record
+        self.repository.save_trip(record)
         return 201, self._build_trip_view(record)
 
     def get_trip(
         self, trip_id: str, *, now: datetime | str | None = None
     ) -> tuple[int, dict[str, Any]]:
-        record = self.trips.get(trip_id)
+        record = self.repository.get_trip(trip_id)
         if record is None:
             return 404, {
                 "error": "TRIP_NOT_FOUND",
                 "message": f"Trip {trip_id!r} was not found.",
             }
         effective_now = now if now is not None else record.latest_sim_clock
-        return 200, self._build_trip_view(record, now=effective_now)
+        try:
+            return 200, self._build_trip_view(record, now=effective_now)
+        except ValueError as exc:
+            return 400, {
+                "error": "INVALID_TIMESTAMP",
+                "message": str(exc),
+            }
 
     def list_trips(self) -> tuple[int, dict[str, Any]]:
+        trips = self.repository.list_trips()
         return 200, {
-            "count": len(self.trips),
-            "trips": [self._build_trip_view(r) for r in self.trips.values()],
+            "count": len(trips),
+            "trips": [self._build_trip_view(r) for r in trips],
+        }
+
+    def get_trip_events(self, trip_id: str) -> tuple[int, dict[str, Any]]:
+        record = self.repository.get_trip(trip_id)
+        if record is None:
+            return 404, {
+                "error": "TRIP_NOT_FOUND",
+                "message": f"Trip {trip_id!r} was not found.",
+            }
+        events = self.repository.list_status_events(trip_id)
+        return 200, {
+            "trip_id": trip_id,
+            "series_key": record.simulator_state.series_key,
+            "storage_mode": self.repository.storage_mode,
+            "count": len(events),
+            "status_events": [e.to_dict() for e in events],
         }
 
     def get_trip_alerts(self, trip_id: str) -> tuple[int, dict[str, Any]]:
-        record = self.trips.get(trip_id)
+        record = self.repository.get_trip(trip_id)
         if record is None:
             return 404, {
                 "error": "TRIP_NOT_FOUND",
@@ -295,7 +356,7 @@ class RaahiApiService:
     def simulate_trip(
         self, trip_id: str, payload: dict[str, Any]
     ) -> tuple[int, dict[str, Any]]:
-        record = self.trips.get(trip_id)
+        record = self.repository.get_trip(trip_id)
         if record is None:
             return 404, {
                 "error": "TRIP_NOT_FOUND",
@@ -305,9 +366,31 @@ class RaahiApiService:
         mode = payload.get("mode")
         injected_delay = payload.get("injected_delay_min")
         raw_drift = payload.get("drift_min", 2)
-        advance_station = bool(payload.get("advance_station", False))
+        raw_advance = payload.get("advance_station", False)
         last_station = payload.get("last_station")
         now_val = payload.get("now")
+
+        if mode is not None and not isinstance(mode, str):
+            return 400, {
+                "error": "INVALID_SIMULATION_REQUEST",
+                "message": "mode must be a string",
+            }
+        if not isinstance(raw_advance, bool):
+            return 400, {
+                "error": "INVALID_SIMULATION_REQUEST",
+                "message": "advance_station must be a boolean",
+            }
+        if last_station is not None and not isinstance(last_station, str):
+            return 400, {
+                "error": "INVALID_SIMULATION_REQUEST",
+                "message": "last_station must be a station code string",
+            }
+        if now_val is not None and not isinstance(now_val, (str, datetime)):
+            return 400, {
+                "error": "INVALID_SIMULATION_REQUEST",
+                "message": "now must be an ISO 8601 timestamp string with offset",
+            }
+        advance_station = raw_advance
 
         if isinstance(raw_drift, bool):
             return 400, {
@@ -349,6 +432,9 @@ class RaahiApiService:
             )
         except ValueError as exc:
             return 400, {"error": "INVALID_SIMULATION_REQUEST", "message": str(exc)}
+
+        if step.status_event is not None:
+            self.repository.append_status_event(trip_id, step.status_event)
 
         eval_now = (
             to_iso_ist(parse_iso_datetime(now_val).astimezone(IST))
@@ -462,6 +548,11 @@ class RaahiApiService:
             "decision_deadline_assumption": recovery.decision_deadline_assumption,
             "simulator": {
                 **sim_state.to_dict(),
+                "storage_mode": self.repository.storage_mode,
+                "status_events": [
+                    e.to_dict()
+                    for e in self.repository.list_status_events(record.trip_id)[-20:]
+                ],
                 "disruption_events": [e.to_dict() for e in sim_state.disruption_events[-10:]],
             },
             "evaluation_meta": {

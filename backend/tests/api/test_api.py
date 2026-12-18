@@ -15,7 +15,9 @@ if str(BACKEND_DIR) not in sys.path:
 from raahi.api.lambda_handler import handler as lambda_handler  # noqa: E402
 from raahi.api.router import dispatch_request  # noqa: E402
 from raahi.api.service import RaahiApiService  # noqa: E402
+from raahi.api.storage import InMemoryTripRepository  # noqa: E402
 from raahi.intelligence.distributions import DelayDistributions  # noqa: E402
+from raahi.journey.simulator import SimulatedStatusRecord  # noqa: E402
 from raahi.journey.station_index import StationIndex  # noqa: E402
 from raahi.journey.timetable_index import TimetableIndex  # noqa: E402
 
@@ -450,6 +452,270 @@ class ApiTests(unittest.TestCase):
             fetched.body["decision_deadline"],
             sim_blackout.body["trip"]["decision_deadline"],
         )
+
+    def test_trip_creation_validation_matrix_and_local_event_store(self) -> None:
+        svc = _make_sample_service()
+
+        # Invalid station
+        bad_station = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": "ZZZZ",
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(bad_station.status_code, 422)
+        self.assertEqual(bad_station.body["error"], "STATION_NOT_FOUND")
+
+        # Invalid buffer profile (min > typical)
+        bad_buf = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": "HWH",
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                    "transfer_type": "custom",
+                    "custom_buffer": {"min": 40, "typical": 20, "max": 50},
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(bad_buf.status_code, 422)
+        self.assertEqual(bad_buf.body["error"], "INVALID_BUFFER_PROFILE")
+
+        # Invalid chronology (13009 arrives BE 22:18 vs 14315 departs BE 04:55 same day)
+        bad_chrono = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": "HWH",
+                    "transfer_station": "BE",
+                    "train_b": "14315",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(bad_chrono.status_code, 422)
+        self.assertEqual(bad_chrono.body["error"], "INVALID_CHRONOLOGY")
+
+        # Valid creation + simulator events recorded in local repository + /events endpoint
+        created = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": "HWH",
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(created.status_code, 201)
+        trip_id = created.body["trip_id"]
+        self.assertEqual(created.body["simulator"]["storage_mode"], "in_memory")
+
+        dispatch_request(
+            "POST",
+            f"/api/trips/{trip_id}/simulate",
+            body=json.dumps(
+                {"mode": "normal", "drift_min": 5, "now": "2026-12-19T18:00:00+05:30"}
+            ),
+            service=svc,
+        )
+        dispatch_request(
+            "POST",
+            f"/api/trips/{trip_id}/simulate",
+            body=json.dumps({"mode": "blackout", "now": "2026-12-19T18:20:00+05:30"}),
+            service=svc,
+        )
+
+        events_resp = dispatch_request("GET", f"/api/trips/{trip_id}/events", service=svc)
+        self.assertEqual(events_resp.status_code, 200)
+        self.assertEqual(events_resp.body["storage_mode"], "in_memory")
+        self.assertEqual(events_resp.body["series_key"], "13009#2026-12-18")
+        self.assertEqual(events_resp.body["count"], 1)
+        self.assertEqual(events_resp.body["status_events"][0]["source"], "simulated")
+
+    def test_trip_repository_isolates_events_between_trips_sharing_series_key(self) -> None:
+        svc1 = _make_sample_service()
+        svc2 = _make_sample_service()
+        payload = json.dumps(
+            {
+                "train_a": "13009",
+                "origin_station": "HWH",
+                "transfer_station": "BE",
+                "train_b": "14205",
+                "destination_station": "DLI",
+                "travel_date": "2026-12-18",
+            }
+        )
+        t1 = dispatch_request("POST", "/api/trips", body=payload, service=svc1).body["trip_id"]
+        dispatch_request(
+            "POST",
+            f"/api/trips/{t1}/simulate",
+            body=json.dumps(
+                {"mode": "jump", "injected_delay_min": 35, "now": "2026-12-19T18:00:00+05:30"}
+            ),
+            service=svc1,
+        )
+
+        # Second trip on the exact same train & date inside the same service must NOT see t1 events.
+        t2_resp = dispatch_request("POST", "/api/trips", body=payload, service=svc1)
+        t2 = t2_resp.body["trip_id"]
+        self.assertEqual(t2_resp.body["simulator"]["status_events"], [])
+        t2_events = dispatch_request("GET", f"/api/trips/{t2}/events", service=svc1)
+        self.assertEqual(t2_events.body["count"], 0)
+        self.assertEqual(t2_events.body["status_events"], [])
+
+        # Separate service instances do not share trips or events.
+        self.assertEqual(dispatch_request("GET", f"/api/trips/{t1}", service=svc2).status_code, 404)
+
+        # Direct repository validation prevents unknown trip or mismatched series_key writes.
+        repo = InMemoryTripRepository()
+        bad_evt = SimulatedStatusRecord(
+            series_key="99999#2026-12-18",
+            delay_min=10,
+            last_station="HWH",
+            reported_at="2026-12-19T18:00:00+05:30",
+            received_at="2026-12-19T18:00:01+05:30",
+            source="simulated",
+        )
+        with self.assertRaises(KeyError):
+            repo.append_status_event("missing-trip", bad_evt)
+        repo.save_trip(svc1.repository.get_trip(t1))  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            repo.append_status_event(t1, bad_evt)
+
+    def test_malformed_types_and_invalid_timestamps_return_400_not_500(self) -> None:
+        svc = _make_sample_service()
+
+        none_field = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": None,
+                    "origin_station": "HWH",
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(none_field.status_code, 400)
+        self.assertEqual(none_field.body["error"], "MISSING_FIELDS")
+
+        list_field = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": ["HWH"],
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(list_field.status_code, 400)
+        self.assertEqual(list_field.body["error"], "INVALID_FIELD_TYPE")
+
+        str_bool = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": "HWH",
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                    "allow_next_day_transfer": "false",
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(str_bool.status_code, 400)
+        self.assertEqual(str_bool.body["error"], "INVALID_FIELD_TYPE")
+
+        bool_buf = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": "HWH",
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                    "transfer_type": "custom",
+                    "custom_buffer": {"min": True, "typical": 20, "max": 30},
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(bool_buf.status_code, 422)
+        self.assertEqual(bool_buf.body["error"], "INVALID_BUFFER_PROFILE")
+
+        created = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(
+                {
+                    "train_a": "13009",
+                    "origin_station": "HWH",
+                    "transfer_station": "BE",
+                    "train_b": "14205",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                }
+            ),
+            service=svc,
+        )
+        tid = created.body["trip_id"]
+
+        bad_now_sim = dispatch_request(
+            "POST",
+            f"/api/trips/{tid}/simulate",
+            body=json.dumps({"mode": "normal", "now": 123}),
+            service=svc,
+        )
+        self.assertEqual(bad_now_sim.status_code, 400)
+        self.assertEqual(bad_now_sim.body["error"], "INVALID_SIMULATION_REQUEST")
+
+        bad_now_get = dispatch_request(
+            "GET", f"/api/trips/{tid}", query_params={"now": "not-a-date"}, service=svc
+        )
+        self.assertEqual(bad_now_get.status_code, 400)
+        self.assertEqual(bad_now_get.body["error"], "INVALID_TIMESTAMP")
 
 
 if __name__ == "__main__":

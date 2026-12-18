@@ -102,6 +102,31 @@ class SimulatorTests(unittest.TestCase):
         eb_entry = dispatched[0].to_eventbridge_entry()
         self.assertEqual(eb_entry["DetailType"], "DisruptionInjected")
 
+    def test_status_event_preserves_series_key_timestamps_and_blackout_history(self) -> None:
+        res1 = simulate_step(
+            self.state,
+            mode="normal",
+            now="2026-12-19T18:15:00+05:30",
+            drift_min=5,
+        )
+        assert res1.status_event is not None
+        self.assertEqual(res1.status_event.series_key, "13009#2026-12-18")
+        self.assertTrue(res1.status_event.reported_at.endswith("+05:30"))
+        self.assertTrue(res1.status_event.received_at.endswith("+05:30"))
+        self.assertEqual(res1.status_event.source, "simulated")
+        self.assertEqual(len(self.state.events), 1)
+
+        # Blackout must not fabricate or append any StatusEvent to local state.
+        res_blackout = simulate_step(
+            self.state,
+            mode="blackout",
+            now="2026-12-19T18:55:00+05:30",
+        )
+        self.assertFalse(res_blackout.emitted)
+        self.assertIsNone(res_blackout.status_event)
+        self.assertEqual(len(self.state.events), 1)
+        self.assertEqual(res_blackout.data_age_min, 40.0)
+
 
 if __name__ == "__main__":
     unittest.main()

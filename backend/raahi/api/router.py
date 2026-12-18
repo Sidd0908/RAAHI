@@ -11,6 +11,7 @@ from raahi.api.service import RaahiApiService, get_default_service
 
 _TRIP_RE = re.compile(r"^/api/trips/([^/]+)$")
 _TRIP_SIMULATE_RE = re.compile(r"^/api/trips/([^/]+)/simulate$")
+_TRIP_EVENTS_RE = re.compile(r"^/api/trips/([^/]+)/events$")
 _TRIP_ALERTS_RE = re.compile(r"^/api/trips/([^/]+)/alerts$")
 
 CORS_HEADERS = {
@@ -103,6 +104,12 @@ def dispatch_request(
     if norm_method == "GET" and match_trip:
         trip_id = match_trip.group(1)
         status, payload = svc.get_trip(trip_id, now=params.get("now"))
+        return _json_response(status, payload)
+
+    match_events = _TRIP_EVENTS_RE.match(norm_path)
+    if norm_method == "GET" and match_events:
+        trip_id = match_events.group(1)
+        status, payload = svc.get_trip_events(trip_id)
         return _json_response(status, payload)
 
     match_alerts = _TRIP_ALERTS_RE.match(norm_path)
