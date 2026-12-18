@@ -254,3 +254,39 @@ export interface CreateTripPayload {
   custom_buffer?: BufferProfile;
   allow_next_day_transfer?: boolean;
 }
+
+export interface RiskApiTransferInput {
+  transfer_id?: string;
+  station_code: string;
+  arriving_train: string;
+  departing_train: string;
+  scheduled_arrival: string;
+  scheduled_departure: string;
+  transfer_type?: string;
+  buffer_profile?: BufferProfile;
+}
+
+export interface RiskApiStatusInput {
+  delay_min: number;
+  last_station: string;
+  reported_at: string;
+  source: "live" | "simulated" | "static";
+  travel_date?: string;
+}
+
+export interface RiskApiRequest {
+  transfer: RiskApiTransferInput;
+  status?: RiskApiStatusInput | null;
+  now?: string;
+  what_if_delay_min?: number;
+}
+
+export interface RiskApiResponse {
+  risk: RiskAssessment;
+  inputs: {
+    what_if_delay_min: number;
+    now: string;
+    status_source: string;
+    buffer_profile: BufferProfile;
+  };
+}

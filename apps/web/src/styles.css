@@ -214,6 +214,33 @@ button:disabled {
   color: #991b1b;
 }
 
+.badge-neutral {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.badge-live {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.whatif-controls {
+  margin-bottom: 12px;
+}
+
+.whatif-slider-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.whatif-slider-row input[type="range"] {
+  flex: 1;
+  min-width: 220px;
+}
+
 .banner {
   padding: 10px 12px;
   border-radius: 6px;
