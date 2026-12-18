@@ -260,7 +260,41 @@ class TimetableIndex:
                 }
                 for s in reconstructed
             ]
-            resolved_times = resolve_route_stop_times(dedup_dicts)
+            notes_list = list(notes)
+            try:
+                resolved_times = resolve_route_stop_times(dedup_dicts)
+                stops = tuple(
+                    TimetableStop(
+                        stop_seq=rec.stop_seq,
+                        station_code=rec.station_code.strip().upper(),
+                        station_name=rec.station_name.strip(),
+                        distance_km=rec.distance_km,
+                        arrival_time=rec.arrival_time,
+                        departure_time=rec.departure_time,
+                        arr_min_from_origin_day0=rt.arr_min_from_origin_day0,
+                        dep_min_from_origin_day0=rt.dep_min_from_origin_day0,
+                        arr_day_offset=rt.arr_day_offset,
+                        dep_day_offset=rt.dep_day_offset,
+                    )
+                    for rec, rt in zip(reconstructed, resolved_times)
+                )
+            except ValueError as exc:
+                notes_list.append(f"BROKEN_TIMETABLE: {exc}")
+                stops = tuple(
+                    TimetableStop(
+                        stop_seq=rec.stop_seq,
+                        station_code=rec.station_code.strip().upper(),
+                        station_name=rec.station_name.strip(),
+                        distance_km=rec.distance_km,
+                        arrival_time=rec.arrival_time,
+                        departure_time=rec.departure_time,
+                        arr_min_from_origin_day0=None,
+                        dep_min_from_origin_day0=None,
+                        arr_day_offset=None,
+                        dep_day_offset=None,
+                    )
+                    for rec in reconstructed
+                )
 
             time_pairs = {
                 (s.arrival_time.strip(), s.departure_time.strip())
@@ -268,28 +302,13 @@ class TimetableIndex:
             }
             is_placeholder = len(reconstructed) > 2 and len(time_pairs) == 1
 
-            stops = tuple(
-                TimetableStop(
-                    stop_seq=rec.stop_seq,
-                    station_code=rec.station_code.strip().upper(),
-                    station_name=rec.station_name.strip(),
-                    distance_km=rec.distance_km,
-                    arrival_time=rec.arrival_time,
-                    departure_time=rec.departure_time,
-                    arr_min_from_origin_day0=rt.arr_min_from_origin_day0,
-                    dep_min_from_origin_day0=rt.dep_min_from_origin_day0,
-                    arr_day_offset=rt.arr_day_offset,
-                    dep_day_offset=rt.dep_day_offset,
-                )
-                for rec, rt in zip(reconstructed, resolved_times)
-            )
             schedules.append(
                 TrainSchedule(
                     train_number=train_no,
                     train_name=train_name,
                     stops=stops,
                     is_placeholder=is_placeholder,
-                    reconstruction_notes=tuple(notes),
+                    reconstruction_notes=tuple(notes_list),
                 )
             )
 

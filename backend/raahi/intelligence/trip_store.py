@@ -12,6 +12,9 @@ FogTrips (PK ``trip_id``; GSI ``status-index`` on ``status`` + ``trip_id``)
     email              S  optional alert address
     itinerary          S  JSON of ``ValidatedItinerary.to_dict()`` (leg_a, leg_b, transfer)
     sim_clock          S  optional ISO time; when present the evaluator uses it as "now"
+    recovery_candidates S optional JSON list of onward services from the transfer station
+                          [{train_number, train_name, departure, arrival}], from the timetable
+                          at creation; without it alerts say next services are unavailable
     ttl                N  optional epoch seconds
     -- written only by the evaluator --
     latest_assessment  S  JSON of ``RiskAssessment.to_dict()``
@@ -19,6 +22,20 @@ FogTrips (PK ``trip_id``; GSI ``status-index`` on ``status`` + ``trip_id``)
     evaluated_at       S  wall-clock time of the evaluation run
     evaluation_count   N  incremented each run
     evaluation_error   S  set when the trip could not be assessed, removed on success
+    alert_state        S  JSON of ``AlertState`` (last_level, last_alert_at, consecutive_green, ...)
+    alert_version      N  version of alert_state; every write is conditional on it
+    latest_decision    S  JSON of the last ``AlertDecision`` (sent or not)
+
+FogAlerts (PK ``trip_id``, SK ``sent_at``), one row per alert, written by the evaluator
+    sent_at          S  wall-clock time of the attempt
+    level, kind      S  risk level and alert kind (escalation, deadline, silent_feed, all_clear)
+    subject, message S  text that was sent
+    p_miss_typ, p_miss_pess N  (absent when unavailable)
+    data_age_min     N  (absent when no status)
+    next_services    S  JSON list; decision_deadline S (optional)
+    delivery_status  S  published or failed; message_id / error S
+    dedupe_key       S  "<trip>#<kind>#<level>#v<version>"
+    is_simulated     BOOL
 
 FogStatusEvents (PK ``series_key``, SK ``reported_at``)
     series_key   S  "<train_no>#<origin travel date YYYY-MM-DD>"
@@ -80,7 +97,7 @@ def item_to_status_event(item: dict) -> StatusEvent:
 
 def trip_to_item(trip_id: str, itinerary: dict, created_at: datetime | str, *, email: str | None = None,
                  status: str = ACTIVE, sim_clock: datetime | str | None = None,
-                 ttl: int | None = None) -> dict:
+                 ttl: int | None = None, recovery_candidates: list[dict] | None = None) -> dict:
     item = {"trip_id": {"S": trip_id}, "status": {"S": status},
             "created_at": {"S": sort_key_time(created_at)},
             "itinerary": {"S": json.dumps(itinerary, separators=(",", ":"), ensure_ascii=False)}}
@@ -90,7 +107,13 @@ def trip_to_item(trip_id: str, itinerary: dict, created_at: datetime | str, *, e
         item["sim_clock"] = {"S": sort_key_time(sim_clock)}
     if ttl is not None:
         item["ttl"] = {"N": str(int(ttl))}
+    if recovery_candidates is not None:
+        item["recovery_candidates"] = {"S": _dumps(recovery_candidates)}
     return item
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str)
 
 
 @dataclass(frozen=True)
@@ -101,13 +124,21 @@ class StoredTrip:
     email: str | None
     sim_clock: str | None
     evaluation_count: int
+    alert_state: dict | None = None
+    alert_version: int = 0
+    recovery_candidates: list[dict] | None = None
 
     @classmethod
     def from_item(cls, item: dict) -> "StoredTrip":
+        rc = item.get("recovery_candidates", {}).get("S")
+        st = item.get("alert_state", {}).get("S")
         return cls(trip_id=item["trip_id"]["S"], status=item.get("status", {}).get("S", ""),
                    itinerary=json.loads(item["itinerary"]["S"]), email=item.get("email", {}).get("S"),
                    sim_clock=item.get("sim_clock", {}).get("S"),
-                   evaluation_count=int(item.get("evaluation_count", {}).get("N", "0")))
+                   evaluation_count=int(item.get("evaluation_count", {}).get("N", "0")),
+                   alert_state=json.loads(st) if st else None,
+                   alert_version=int(item.get("alert_version", {}).get("N", "0")),
+                   recovery_candidates=json.loads(rc) if rc else None)
 
     def transfer(self) -> Transfer:
         """The itinerary's transfer as the risk library's ``Transfer``."""
@@ -130,10 +161,11 @@ class StoredTrip:
 class TripStore:
     """Thin wrapper over a boto3 DynamoDB *client* (low-level API, typed attribute values)."""
 
-    def __init__(self, client: Any, trips_table: str, status_table: str):
+    def __init__(self, client: Any, trips_table: str, status_table: str, alerts_table: str | None = None):
         self.db = client
         self.trips_table = trips_table
         self.status_table = status_table
+        self.alerts_table = alerts_table
 
     def active_trips(self) -> Iterator[dict]:
         """Raw items of every ACTIVE trip, following pagination."""
@@ -187,3 +219,57 @@ class TripStore:
             ConditionExpression="attribute_exists(trip_id)",
             ExpressionAttributeValues={":m": {"S": message[:1000]}, ":e": {"S": sort_key_time(evaluated_at)},
                                        ":one": {"N": "1"}})
+
+    # --- alerts (Phase 3) -------------------------------------------------
+
+    def write_alert_state(self, trip_id: str, state: dict, decision: dict, expected_version: int) -> None:
+        """Store the new alert state only if nobody else wrote one since we read version
+        ``expected_version``. Raises the client's ConditionalCheckFailedException otherwise."""
+        cond = ("attribute_exists(trip_id) AND (attribute_not_exists(alert_version) OR alert_version = :v)"
+                if expected_version == 0 else "attribute_exists(trip_id) AND alert_version = :v")
+        self.db.update_item(
+            TableName=self.trips_table, Key={"trip_id": {"S": trip_id}},
+            UpdateExpression="SET alert_state = :s, alert_version = :nv, latest_decision = :d",
+            ConditionExpression=cond,
+            ExpressionAttributeValues={":s": {"S": _dumps(state)}, ":nv": {"N": str(state["version"])},
+                                       ":d": {"S": _dumps(decision)}, ":v": {"N": str(expected_version)}})
+
+    def put_alert(self, trip_id: str, sent_at: datetime | str, decision: dict, assessment: dict,
+                  delivery_status: str, message_id: str | None = None, error: str | None = None) -> dict:
+        item = {"trip_id": {"S": trip_id}, "sent_at": {"S": sort_key_time(sent_at)},
+                "level": {"S": decision["level"]}, "kind": {"S": decision["kind"] or ""},
+                "subject": {"S": decision["subject"]}, "message": {"S": decision["message"]},
+                "reason": {"S": decision["reason"]},
+                "next_services": {"S": _dumps(decision["next_services"])},
+                "delivery_status": {"S": delivery_status}, "dedupe_key": {"S": decision["dedupe_key"]},
+                "is_simulated": {"BOOL": bool(decision["is_simulated"])}}
+        for name in ("p_miss_typ", "p_miss_pess", "data_age_min"):
+            if assessment.get(name) is not None:
+                item[name] = {"N": str(assessment[name])}
+        if decision.get("decision_deadline"):
+            item["decision_deadline"] = {"S": decision["decision_deadline"]}
+        if message_id:
+            item["message_id"] = {"S": message_id}
+        if error:
+            item["error"] = {"S": error[:1000]}
+        self.db.put_item(TableName=self.alerts_table, Item=item)
+        return item
+
+    def alert_history(self, trip_id: str, limit: int = 50) -> list[dict]:
+        """Newest first, as plain dicts for the API."""
+        resp = self.db.query(TableName=self.alerts_table, KeyConditionExpression="trip_id = :t",
+                             ExpressionAttributeValues={":t": {"S": trip_id}},
+                             ScanIndexForward=False, Limit=limit)
+        return [alert_item_to_dict(i) for i in resp.get("Items", [])]
+
+
+def alert_item_to_dict(item: dict) -> dict:
+    out: dict = {}
+    for k, v in item.items():
+        if "S" in v:
+            out[k] = json.loads(v["S"]) if k == "next_services" else v["S"]
+        elif "N" in v:
+            out[k] = float(v["N"]) if "." in v["N"] else int(v["N"])
+        elif "BOOL" in v:
+            out[k] = v["BOOL"]
+    return out

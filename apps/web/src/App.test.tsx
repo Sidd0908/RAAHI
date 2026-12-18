@@ -511,4 +511,146 @@ describe("RAAHI Web App", () => {
       expect(screen.queryByText(/Trip ID: trip-first/i)).not.toBeInTheDocument();
     });
   });
+
+  it("displays evaluation_error instead of old risk, same_times_as alternatives, timetable warnings, and [SIMULATED] alerts", async () => {
+    const tripWithAwsState: TripResponse = {
+      ...SAMPLE_TRIP,
+      trip_id: "trip-aws1",
+      risk_status: "error",
+      risk_assessment: {
+        transfer_id: "xfer-trip-aws1",
+        data_age_min: 5,
+        staleness_state: "fresh",
+        slack_typ_min: 20,
+        slack_pess_min: 5,
+        p_miss_typ: 0.2,
+        p_miss_pess: 0.6,
+        sample_count_n: 50,
+        quantiles: {},
+        fallback_level: "exact",
+        risk_label: "RED",
+        reasons: ["Old cached assessment"],
+        assumptions: {},
+        scenario_applied: false,
+        is_simulated: true,
+        data_timestamp: "2026-12-19T21:00:00+05:30",
+      },
+      evaluation_error: "RuntimeError: compiled risk distributions missing on S3",
+      timetable_warnings: ["Train 17029 had duplicate stop HG repaired."],
+      next_services: [
+        {
+          ...SAMPLE_TRIP.next_services[0],
+          same_times_as: ["20940"],
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return new Response(JSON.stringify(HEALTH_OK), { status: 200 });
+        }
+        if (url.endsWith("/api/trips") && init?.method === "POST") {
+          return new Response(JSON.stringify(tripWithAwsState), { status: 201 });
+        }
+        if (url.endsWith("/api/trips/trip-aws1/alerts")) {
+          return new Response(
+            JSON.stringify({
+              trip_id: "trip-aws1",
+              count: 2,
+              source: "dynamodb",
+              alerts: [
+                {
+                  sent_at: "2026-12-19T20:00:00+05:30",
+                  level: "YELLOW",
+                  kind: "escalation",
+                  message: "Earlier warning",
+                  delivery_status: "published",
+                  is_simulated: true,
+                },
+                {
+                  sent_at: "2026-12-19T21:05:00+05:30",
+                  level: "RED",
+                  kind: "escalation",
+                  subject: "RAAHI RED: 13009 to 14205 at BE",
+                  message: "Switch now.",
+                  delivery_status: "published",
+                  is_simulated: true,
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+
+    expect(
+      await screen.findByText(/Evaluator Error:/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/compiled risk distributions missing on S3/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Old cached assessment/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/or 20940/i)).toBeInTheDocument();
+    expect(screen.getByText(/Train 17029 had duplicate stop HG repaired/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/\[SIMULATED\] RAAHI RED: 13009 to 14205 at BE/i),
+    ).toBeInTheDocument();
+  });
+
+  it("shows alert history loading and error states honestly", async () => {
+    let resolveAlerts!: (res: Response) => void;
+    const alertsPromise = new Promise<Response>((resolve) => {
+      resolveAlerts = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return Promise.resolve(new Response(JSON.stringify(HEALTH_OK), { status: 200 }));
+        }
+        if (url.endsWith("/api/trips") && init?.method === "POST") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ ...SAMPLE_TRIP, trip_id: "trip-alerts-ui" }), {
+              status: 201,
+            }),
+          );
+        }
+        if (url.endsWith("/api/trips/trip-alerts-ui/alerts")) {
+          return alertsPromise;
+        }
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+
+    expect(await screen.findByText(/Loading alert history.../i)).toBeInTheDocument();
+
+    resolveAlerts(
+      new Response(
+        JSON.stringify({
+          error: "ALERTS_UPSTREAM_ERROR",
+          message: "Upstream alerts endpoint returned HTTP 503: Lambda timeout",
+        }),
+        { status: 502 },
+      ),
+    );
+
+    expect(
+      await screen.findByText(/Alert history unavailable: ALERTS_UPSTREAM_ERROR:/i),
+    ).toBeInTheDocument();
+  });
 });
