@@ -9,6 +9,7 @@ interface AlertHistoryPanelProps {
   source?: string | null;
   integrationStatus?: string | null;
   message?: string | null;
+  isOffline?: boolean;
   onRefreshAlerts?: () => Promise<void>;
 }
 
@@ -32,6 +33,7 @@ export const AlertHistoryPanel: React.FC<AlertHistoryPanelProps> = ({
   source = null,
   integrationStatus = null,
   message = null,
+  isOffline = false,
   onRefreshAlerts,
 }) => {
   const effectiveAlerts = sortNewestFirst(alerts ?? trip.alerts ?? []);
@@ -66,6 +68,12 @@ export const AlertHistoryPanel: React.FC<AlertHistoryPanelProps> = ({
         <p className="muted" aria-busy="true">
           Loading alert history...
         </p>
+      )}
+
+      {isOffline && !error && (
+        <div role="status" className="banner banner-warn">
+          Offline: live alert history cannot be refreshed until network connectivity returns.
+        </div>
       )}
 
       {error && (

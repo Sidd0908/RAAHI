@@ -1,5 +1,12 @@
 """Person 2 journey planning, timetable, recovery, and simulator package."""
 
+from .planner import (
+    PlanJourneysResult,
+    PlannedJourney,
+    PlannedLeg,
+    PlannedTransfer,
+    plan_journeys_raptor,
+)
 from .recovery import NextServiceOption, NextServicesResult, calculate_decision_deadline, find_next_services
 from .simulator import (
     DisruptionInjectedEvent,
@@ -54,6 +61,10 @@ __all__ = [
     "LocalEventDispatcher",
     "NextServiceOption",
     "NextServicesResult",
+    "PlanJourneysResult",
+    "PlannedJourney",
+    "PlannedLeg",
+    "PlannedTransfer",
     "ResolvedStopTime",
     "SimulatedStatusRecord",
     "SimulationStepResult",
@@ -79,6 +90,7 @@ __all__ = [
     "parse_iso_datetime",
     "parse_railway_time",
     "parse_travel_date",
+    "plan_journeys_raptor",
     "reconstruct_train_route",
     "resolve_buffer_profile",
     "resolve_route_stop_times",

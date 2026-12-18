@@ -89,6 +89,13 @@ def dispatch_request(
         status, payload = svc.search_trains(q, limit=limit)
         return _json_response(status, payload)
 
+    if norm_method == "POST" and norm_path == "/api/journeys/plan":
+        parsed, err = _parse_json_body(body)
+        if err is not None or parsed is None:
+            return _json_response(400, {"error": "INVALID_JSON", "message": err})
+        status, payload = svc.plan_journeys(parsed)
+        return _json_response(status, payload)
+
     if norm_method == "GET" and norm_path == "/api/trips":
         status, payload = svc.list_trips()
         return _json_response(status, payload)

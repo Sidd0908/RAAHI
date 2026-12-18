@@ -2,6 +2,10 @@ import type {
   AlertHistoryResponse,
   CreateTripPayload,
   HealthResponse,
+  PlanJourneysPayload,
+  PlanJourneysResponse,
+  RiskApiRequest,
+  RiskApiResponse,
   SimulateResponse,
   SimulatorMode,
   StationSearchItem,
@@ -9,6 +13,8 @@ import type {
 } from "./types";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
+const DEFAULT_RISK_API_BASE_URL = "https://81h8j3f795.execute-api.ap-southeast-2.amazonaws.com";
+const DEFAULT_TIMEOUT_MS = 12000;
 
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL as string | undefined;
@@ -18,6 +24,13 @@ export function getApiBaseUrl(): string {
 export function getAlertsApiBaseUrl(): string {
   const configured = import.meta.env.VITE_ALERTS_API_BASE_URL as string | undefined;
   return (configured && configured.trim() ? configured.trim() : getApiBaseUrl()).replace(/\/+$/, "");
+}
+
+export function getRiskApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_RISK_API_BASE_URL as string | undefined;
+  return (
+    configured && configured.trim() ? configured.trim() : DEFAULT_RISK_API_BASE_URL
+  ).replace(/\/+$/, "");
 }
 
 export class ApiError extends Error {
@@ -35,15 +48,55 @@ async function requestJsonWithBase<T>(
   baseUrl: string,
   path: string,
   init?: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<T> {
   const url = `${baseUrl}${path}`;
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
+  const controller = new AbortController();
+  let timedOut = false;
+  const externalSignal = init?.signal;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const timerId = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch (err: unknown) {
+    if (timedOut) {
+      throw new ApiError(408, "TIMEOUT", "Request timed out while contacting the server.");
+    }
+    if (externalSignal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+      throw err;
+    }
+    const msg =
+      err instanceof Error && err.message && !err.message.toLowerCase().includes("fetch")
+        ? err.message
+        : "Network connection unavailable. Check your connection and try again.";
+    throw new ApiError(0, "NETWORK_ERROR", msg);
+  } finally {
+    globalThis.clearTimeout(timerId);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
 
   const text = await response.text();
   let parsed: Record<string, unknown> = {};
@@ -111,5 +164,28 @@ export function fetchTripAlerts(tripId: string): Promise<AlertHistoryResponse> {
   return requestJsonWithBase<AlertHistoryResponse>(
     getAlertsApiBaseUrl(),
     `/api/trips/${encodeURIComponent(tripId)}/alerts`,
+  );
+}
+
+export function planJourneys(payload: PlanJourneysPayload): Promise<PlanJourneysResponse> {
+  return requestJson<PlanJourneysResponse>("/api/journeys/plan", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function evaluateWhatIfRisk(
+  payload: RiskApiRequest,
+  options?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<RiskApiResponse> {
+  return requestJsonWithBase<RiskApiResponse>(
+    getRiskApiBaseUrl(),
+    "/api/risk",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal: options?.signal,
+    },
+    options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   );
 }
