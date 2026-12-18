@@ -30,6 +30,7 @@ from raahi.api.storage import (
 from raahi.intelligence.distributions import DelayDistributions
 from raahi.intelligence.risk import assess_transfer
 from raahi.intelligence.trip_store import sort_key_time
+from raahi.journey.planner import DEFAULT_MAX_RESULTS, MAX_SUPPORTED_TRANSFERS, plan_journeys_raptor
 from raahi.journey.recovery import NextServicesResult, calculate_decision_deadline, find_next_services
 from raahi.journey.simulator import (
     DisruptionInjectedEvent,
@@ -270,6 +271,96 @@ class RaahiApiService:
             "count": len(matches),
             "trains": [m.to_summary_dict() for m in matches],
         }
+
+    def plan_journeys(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        """Plan 0-, 1-, or 2-transfer journeys (Mode B) via RAPTOR without persisting a trip."""
+        tt = self.get_timetable()
+        si = self.get_stations()
+        if tt is None or si is None:
+            return 503, {
+                "error": "TIMETABLE_UNAVAILABLE",
+                "message": "Cannot plan journey: timetable dataset is not available.",
+            }
+
+        required = ("origin_station", "destination_station", "travel_date")
+        missing = [
+            k
+            for k in required
+            if payload.get(k) is None
+            or (isinstance(payload.get(k), str) and not payload[k].strip())
+        ]
+        if missing:
+            return 400, {
+                "error": "MISSING_FIELDS",
+                "message": f"Missing required field(s): {', '.join(missing)}",
+                "missing_fields": missing,
+            }
+
+        non_string = [k for k in required if not isinstance(payload.get(k), str)]
+        if non_string:
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": f"Expected string value for field(s): {', '.join(non_string)}",
+                "fields": non_string,
+            }
+
+        raw_departure_after = payload.get("departure_after")
+        if raw_departure_after is not None and not isinstance(raw_departure_after, str):
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": "departure_after must be an HH:MM string",
+            }
+
+        raw_max_transfers = payload.get("max_transfers", MAX_SUPPORTED_TRANSFERS)
+        if isinstance(raw_max_transfers, bool) or not isinstance(raw_max_transfers, int):
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": "max_transfers must be an integer between 0 and 2",
+            }
+
+        raw_max_results = payload.get("max_results", DEFAULT_MAX_RESULTS)
+        if isinstance(raw_max_results, bool) or not isinstance(raw_max_results, int):
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": "max_results must be an integer",
+            }
+
+        custom_buffer = payload.get("custom_buffer")
+        if custom_buffer is None and "buffer_profile" in payload:
+            custom_buffer = payload.get("buffer_profile")
+
+        raw_transfer_type = payload.get("transfer_type")
+        if raw_transfer_type is None:
+            transfer_type = "different_platform"
+        elif isinstance(raw_transfer_type, str):
+            transfer_type = raw_transfer_type.strip() or "different_platform"
+        else:
+            return 400, {
+                "error": "INVALID_FIELD_TYPE",
+                "message": "transfer_type must be a string",
+            }
+
+        try:
+            planned = plan_journeys_raptor(
+                tt,
+                si,
+                origin_station=str(payload["origin_station"]),
+                destination_station=str(payload["destination_station"]),
+                travel_date=str(payload["travel_date"]),
+                departure_after=raw_departure_after,
+                max_transfers=raw_max_transfers,
+                transfer_type=transfer_type,
+                custom_buffer=custom_buffer,
+                max_results=raw_max_results,
+            )
+        except JourneyValidationError as exc:
+            return 422, {
+                "error": exc.code,
+                "message": exc.message,
+                "details": exc.details,
+            }
+
+        return 200, planned.to_dict()
 
     def create_trip(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         tt = self.get_timetable()
