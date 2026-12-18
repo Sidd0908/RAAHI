@@ -1,5 +1,5 @@
-"""Tests for raahi.intelligence.trip_store and raahi.intelligence.evaluator, using an in-memory
-fake of the DynamoDB client.
+"""Tests for raahi.intelligence.trip_store and raahi.intelligence.evaluator, and the Phase 2
+routes of backend/handlers/evaluate_trips.py, using an in-memory fake of the DynamoDB client.
 
 The fake implements only the calls and expressions the store issues, so a change in those
 calls shows up here. Run from the repository root:
@@ -12,6 +12,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import os
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from handlers import evaluate_trips as handler_mod  # noqa: E402
 from raahi.intelligence.evaluator import (  # noqa: E402
     CachedDistributions, evaluate_one, evaluate_trips, load_distributions_from_s3,
 )
@@ -261,6 +263,47 @@ class ArtifactLoadingTests(unittest.TestCase):
         self.assertEqual(c.get(), "dist")
         self.assertEqual(c.get(), "dist")
         self.assertEqual(len(calls), 2)
+
+
+class HandlerRoutingTests(unittest.TestCase):
+    ENV = {"TRIPS_TABLE": "trips", "STATUS_TABLE": "status", "ALERTS_TABLE": "a", "ALERT_TOPIC_ARN": "arn:t"}
+
+    def setUp(self):
+        self._env = dict(os.environ)
+        os.environ.update(self.ENV)
+        self.db = FakeDynamo()
+        handler_mod._clients.clear()
+        handler_mod._clients["dynamodb"] = self.db
+        handler_mod._artifacts = CachedDistributions(make_distributions)
+        TripStore(self.db, "trips", "status").put_trip(trip_to_item("T-1", itinerary(), WALL))
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._env)
+        handler_mod._clients.clear()
+        handler_mod._artifacts = None
+
+    def test_schedule_evaluates_all_and_sends_nothing(self):
+        out = handler_mod.handler({"source": "aws.events", "detail-type": "Scheduled Event"})
+        self.assertEqual((out["trigger"], out["assessed"], out["artifacts_loaded"]), ("schedule", 1, True))
+        self.assertNotIn("sns", handler_mod._clients)
+
+    def test_disruption_injected_evaluates_that_trip(self):
+        out = handler_mod.handler({"source": "raahi.simulator", "detail-type": "DisruptionInjected",
+                                   "detail": {"trip_id": "T-1"}})
+        self.assertEqual((out["trigger"], out["trips_seen"]), ("disruption_injected", 1))
+
+    def test_missing_artifacts_reported_not_invented(self):
+        handler_mod._artifacts = None
+        os.environ.pop("ARTIFACTS_BUCKET", None)
+        out = handler_mod.handler({"action": "evaluate"})
+        self.assertFalse(out["artifacts_loaded"])
+        self.assertIn("ARTIFACTS_BUCKET", out["artifacts_error"])
+        self.assertEqual(out["errors"], 1)
+
+    def test_unknown_action_rejected(self):
+        with self.assertRaises(ValueError):
+            handler_mod.handler({"action": "drop_tables"})
 
 
 if __name__ == "__main__":

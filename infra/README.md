@@ -59,4 +59,21 @@ Record the delivery delay you see (send time vs inbox time) for the alert-policy
 ### Pause or remove
 
 - Stop the schedule: `sam deploy --parameter-overrides Stage=dev AlertEmail=<your-email> ScheduleState=DISABLED`
-- Remove everything: `sam delete --stack-name raahi-dev`
+- Remove everything: empty the artifacts bucket first (`aws s3 rm s3://<ArtifactsBucket> --recursive`), then `sam delete --stack-name raahi-dev`
+
+## Phase 2 evaluation loop (Person 1)
+
+The same function now evaluates trips: on every 15-minute tick, and right away on a `DisruptionInjected` event from the simulator, it reads each `ACTIVE` trip from `FogTrips` and the latest status of train A from `FogStatusEvents`, runs `assess_transfer` and writes `latest_assessment` back to the trip. Item formats: `docs/API_CONTRACTS.md`, "DynamoDB items". The schedule **no longer sends the test email**; invoke `{"action": "hello_world"}` for that. Alerts by email come in Phase 3.
+
+The delay distributions (about 75 MB of JSON, 15 MB gzipped) live in the stack's S3 bucket, not in the Lambda package. After `sam deploy`, upload them once (and again whenever they are rebuilt):
+
+```bash
+python scripts/intelligence/build_delay_distributions.py      # only if data/compiled is missing
+python scripts/intelligence/upload_artifacts.py --bucket <ArtifactsBucket output>
+```
+
+Check it:
+
+1. `sam remote invoke EvaluateTripsFunction --stack-name raahi-dev --event '{"action": "evaluate"}'` returns `artifacts_loaded: true` (with no trips yet, `trips_seen: 0`).
+2. Put a test trip and a status event with the codecs in `trip_store.py`, invoke again, and read the trip: `latest_assessment` holds a RiskAssessment with `sample_count_n` and quantiles.
+3. `sam logs` shows `evaluation_run` and `trip_assessed` lines.

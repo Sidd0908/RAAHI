@@ -1,8 +1,10 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  RAAHI Phase 1 AWS hello-world (Person 1). EventBridge schedule and an HTTP API invoke
-  the evaluate_trips Lambda, which writes to DynamoDB and sends one SNS test email a day.
+  RAAHI alert pipeline (Person 1). An EventBridge schedule, the simulator's
+  DisruptionInjected event and an HTTP API invoke the evaluate_trips Lambda, which reads
+  trips and status events from DynamoDB, assesses transfer risk with the delay
+  distributions stored in S3, and writes the assessment back. SNS carries alert email.
   Table keys follow roadmap v3 section 5. Deploy with infra/README.md.
 
 Parameters:
@@ -14,6 +16,10 @@ Parameters:
     Type: String
     Description: Address that receives alert emails. AWS sends a confirmation link first.
     AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+  ArtifactsPrefix:
+    Type: String
+    Default: v2/
+    Description: S3 key prefix of the compiled delay distributions (ARTIFACT_VERSION 2).
   ScheduleState:
     Type: String
     Default: ENABLED
@@ -86,24 +92,50 @@ Resources:
         - Protocol: email
           Endpoint: !Ref AlertEmail
 
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+
   EvaluateTripsFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub raahi-${Stage}-evaluate-trips
       CodeUri: ../backend/
       Handler: handlers.evaluate_trips.handler
-      Description: Phase 1 hello-world; becomes the trip evaluation loop in Phase 2-3.
+      Description: Trip evaluation loop (Phase 2); alert decisions come in Phase 3.
+      # The delay distributions take about 0.5 GB in memory and load in a few seconds on a cold start.
+      MemorySize: 1024
+      Timeout: 120
+      Environment:
+        Variables:
+          ARTIFACTS_BUCKET: !Ref ArtifactsBucket
+          ARTIFACTS_PREFIX: !Ref ArtifactsPrefix
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref FogTripsTable }
         - DynamoDBCrudPolicy: { TableName: !Ref FogStatusEventsTable }
         - DynamoDBCrudPolicy: { TableName: !Ref FogAlertsTable }
         - SNSPublishMessagePolicy: { TopicName: !GetAtt FogAlertTopic.TopicName }
+        - S3ReadPolicy: { BucketName: !Ref ArtifactsBucket }
       Events:
         Tick:
           Type: Schedule
           Properties:
             Schedule: rate(15 minutes)
             State: !Ref ScheduleState
+        DisruptionInjected:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source: [raahi.simulator]
+              detail-type: [DisruptionInjected]
         Health:
           Type: HttpApi
           Properties:
@@ -126,3 +158,10 @@ Outputs:
     Value: !Ref EvaluateTripsFunction
   AlertsTable:
     Value: !Ref FogAlertsTable
+  TripsTable:
+    Value: !Ref FogTripsTable
+  StatusTable:
+    Value: !Ref FogStatusEventsTable
+  ArtifactsBucket:
+    Description: Upload the compiled delay distributions here (scripts/intelligence/upload_artifacts.py).
+    Value: !Ref ArtifactsBucket
