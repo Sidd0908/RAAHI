@@ -29,11 +29,14 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
     status?.source === "simulated" || riskAssessment?.is_simulated || trip.latest_decision?.is_simulated,
   );
   const ageMin = trip.data_age_min;
+  const hasUpdates = status !== null;
   const isStale = Boolean(
-    (ageMin !== null && ageMin > 30) ||
-      riskAssessment?.staleness_state === "stale" ||
-      riskAssessment?.staleness_state === "silent",
+    hasUpdates &&
+      ((ageMin !== null && ageMin > 30) ||
+        riskAssessment?.staleness_state === "stale" ||
+        riskAssessment?.staleness_state === "silent"),
   );
+  const isLive = Boolean(status?.source === "live" && !isSimulated);
 
   return (
     <section className="card" aria-label="Journey Dashboard">
@@ -48,6 +51,8 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
         </div>
         <div className="badge-row">
           {isSimulated && <span className="badge badge-sim">SIMULATED DATA</span>}
+          {isLive && <span className="badge badge-live">LIVE FEED</span>}
+          {!hasUpdates && <span className="badge badge-neutral">No updates yet</span>}
           {isStale && <span className="badge badge-stale">STALE FEED ({ageMin ?? "?"} min old)</span>}
           {riskAssessment && (
             <span className={`badge badge-risk-${riskAssessment.risk_label.toLowerCase()}`}>
@@ -106,18 +111,28 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
           {status ? (
             <>
               <p>
-                Delay: <strong>{status.delay_min} min</strong> at{" "}
-                <strong>{status.last_station}</strong>
+                {status.delay_min > 0 ? (
+                  <>
+                    Reported delay: <strong>{status.delay_min} min</strong> at{" "}
+                    <strong>{status.last_station}</strong>
+                  </>
+                ) : (
+                  <>
+                    On time (0 min delay) reported at{" "}
+                    <strong>{status.last_station}</strong>
+                  </>
+                )}
               </p>
               <p>Reported at: {formatIst(status.reported_at)}</p>
               <p>
                 Data Age: <strong>{ageMin !== null ? `${ageMin} min` : "Unknown"}</strong> | Source:{" "}
-                <strong>{status.source}</strong>
+                <strong>{status.source === "simulated" ? "Simulated" : status.source === "live" ? "Live" : status.source}</strong>
               </p>
             </>
           ) : (
             <p className="muted">
-              No status events reported yet for {leg_a.series_key}. Use the simulator panel below to emit updates.
+              <strong>No updates yet</strong> for {leg_a.series_key}. Live position has not
+              reported yet; use the simulator panel below to test updates.
             </p>
           )}
         </div>
@@ -135,19 +150,39 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
                 <strong>{riskAssessment.staleness_state}</strong>
                 {riskAssessment.is_simulated && <span> (SIMULATED)</span>}
               </p>
-              <p>
-                P(miss) typical / pessimistic:{" "}
-                <strong>
-                  {riskAssessment.p_miss_typ !== null
-                    ? `${Math.round(riskAssessment.p_miss_typ * 100)}%`
-                    : "Unavailable"}{" "}
-                  /{" "}
-                  {riskAssessment.p_miss_pess !== null
-                    ? `${Math.round(riskAssessment.p_miss_pess * 100)}%`
-                    : "Unavailable"}
-                </strong>{" "}
-                (N = {riskAssessment.sample_count_n ?? "N/A"})
-              </p>
+              {riskAssessment.p_miss_typ === null && riskAssessment.p_miss_pess === null ? (
+                <p>
+                  <strong>Miss probabilities unavailable for this route</strong> — schedule slack
+                  (typ / pess):{" "}
+                  <strong>
+                    {riskAssessment.slack_typ_min ?? "N/A"} min /{" "}
+                    {riskAssessment.slack_pess_min ?? "N/A"} min
+                  </strong>
+                </p>
+              ) : (
+                <>
+                  <p>
+                    P(miss) typical / pessimistic:{" "}
+                    <strong>
+                      {riskAssessment.p_miss_typ !== null
+                        ? `${Math.round(riskAssessment.p_miss_typ * 100)}%`
+                        : "Unavailable"}{" "}
+                      /{" "}
+                      {riskAssessment.p_miss_pess !== null
+                        ? `${Math.round(riskAssessment.p_miss_pess * 100)}%`
+                        : "Unavailable"}
+                    </strong>{" "}
+                    (N = {riskAssessment.sample_count_n ?? "N/A"})
+                  </p>
+                  <p>
+                    Slack typical / pessimistic:{" "}
+                    <strong>
+                      {riskAssessment.slack_typ_min ?? "N/A"} min /{" "}
+                      {riskAssessment.slack_pess_min ?? "N/A"} min
+                    </strong>
+                  </p>
+                </>
+              )}
               <ul className="reasons-list">
                 {riskAssessment.reasons.map((reason, idx) => (
                   <li key={idx}>{reason}</li>

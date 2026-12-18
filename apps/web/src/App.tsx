@@ -11,6 +11,7 @@ import { AlertHistoryPanel } from "./components/AlertHistoryPanel";
 import { JourneyDashboard } from "./components/JourneyDashboard";
 import { JourneyForm } from "./components/JourneyForm";
 import { SimulatorPanel } from "./components/SimulatorPanel";
+import { WhatIfRiskSlider } from "./components/WhatIfRiskSlider";
 import type {
   AlertRecord,
   CreateTripPayload,
@@ -35,7 +36,21 @@ export const App: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== "undefined" ? !navigator.onLine : false,
+  );
   const activeTripGenRef = useRef(0);
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -206,6 +221,18 @@ export const App: React.FC = () => {
       </header>
 
       <main className="main-stack">
+        {isOffline && (
+          <div role="status" className="banner banner-warn">
+            Browser offline: UI shell is running locally, but backend API and AWS risk/alert services are unreachable.
+          </div>
+        )}
+
+        {!healthLoading && !health && (
+          <div role="status" className="banner banner-error">
+            Backend API disconnected: could not reach the RAAHI server to load timetable readiness.
+          </div>
+        )}
+
         {!healthLoading && health && !health.timetable.available && (
           <div role="status" className="banner banner-warn">
             Timetable dataset is currently unavailable on the backend. Journey validation and next-service lookup cannot run until it is loaded.
@@ -254,6 +281,7 @@ export const App: React.FC = () => {
               refreshing={refreshing}
               onRefresh={handleRefreshTrip}
             />
+            <WhatIfRiskSlider trip={trip} isOffline={isOffline} />
             <SimulatorPanel
               key={trip.trip_id}
               trip={trip}
@@ -268,6 +296,7 @@ export const App: React.FC = () => {
               source={alertsSource}
               integrationStatus={alertsIntegrationStatus}
               message={alertsMessage}
+              isOffline={isOffline}
               onRefreshAlerts={() => loadAlerts(trip.trip_id, activeTripGenRef.current)}
             />
           </>
