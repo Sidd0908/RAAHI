@@ -59,18 +59,22 @@ Returned by `assess_transfer()` in `backend/raahi/intelligence/risk.py`. A full 
 
 ### AlertDecision (Person 1, draft)
 
-Will be returned by `decide_alert()` (Phase 3). Fields from roadmap section 6.
+Returned by `decide_alert()` (`backend/raahi/intelligence/alert_policy.py`). Rules and tuning: `docs/ALERT_POLICY.md`.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `trip_id` | string | Trip the decision is for |
-| `level` | `GREEN` \| `YELLOW` \| `ORANGE` \| `RED` \| `SILENT_NOTICE` \| `ALL_CLEAR` | What the message is about. The last two are proposed additions so the silent-feed notice and all-clear (roadmap 2.4) have their own value |
+| `level` | `GREEN` \| `YELLOW` \| `ORANGE` \| `RED` | The trip's risk level at this evaluation (same as `RiskAssessment.risk_label`) |
 | `send` | boolean | Whether to publish now |
-| `reason` | string | Rule that decided it: `escalation`, `cooldown`, `lead_time`, `silent_feed`, `all_clear`, `no_change` |
-| `message` | string \| null | Text to send; starts with `[SIMULATED]` when the status is simulated |
-| `next_services` | object[] | Up to two `{train_number, departure, arrival}` from Person 2's lookup; empty list with a "none found" message when there are none |
-| `decision_deadline` | ISO 8601 \| null | Latest time to switch, or null with the reason in `message` |
-| `dedupe_key` | string | `<trip_id>#<level>#<state version>`; prevents duplicate sends |
+| `kind` | `escalation` \| `deadline` \| `silent_feed` \| `all_clear` \| null | Why it is sent; null when `send` is false. The silent-feed notice and all-clear are kinds, not extra levels, so `level` keeps the four-value scale |
+| `reason` | string | Plain-language rule that decided it (sent or not) |
+| `subject`, `message` | string | Email subject and body; both start with `[SIMULATED]` when the status is simulated. Empty when `send` is false |
+| `next_services` | object[] | Up to two `{train_number, departure, arrival, ...}` from `FogTrips.recovery_candidates`; empty list with a "none found" line in the message when there are none |
+| `decision_deadline` | ISO 8601 \| null | First next service's departure minus the minimum buffer, or null with the reason in `message` |
+| `dedupe_key` | string | `<trip_id>#<kind or none>#<level>#v<state version>` |
+| `is_simulated` | boolean | |
+
+Alert state (`FogTrips.alert_state`, JSON): `last_level`, `last_alert_at`, `last_evaluated_at`, `consecutive_green`, `version`, `alerted`, `silent_notice_sent`, `deadline_notice_sent`.
 
 ## DynamoDB items (shared, draft for Person 2 to confirm)
 
@@ -86,12 +90,19 @@ The evaluator reads what the API and the simulator write, so the stored formats 
 | `email` | S | API | optional |
 | `itinerary` | S | API | JSON of `ValidatedItinerary.to_dict()`: `leg_a.series_key` and `transfer` (with `buffer_profile`) are read |
 | `sim_clock` | S | API / simulator | optional; when set, the evaluator uses it as "now" and ignores status reported after it |
+| `recovery_candidates` | S | API | optional JSON list `[{train_number, train_name, departure, arrival}]` of onward services from the transfer station, from `find_next_services` at creation (use a wide look-ahead, e.g. 12 h, and a larger `limit` than 2). The evaluator picks the first two that leave at least the minimum buffer after the *expected* arrival, and derives the decision deadline from them. Without it, alerts say next services are unavailable. |
 | `ttl` | N | API | optional epoch seconds |
 | `latest_assessment` | S | evaluator | JSON `RiskAssessment` |
 | `assessed_at` | S | evaluator | the "now" the assessment used |
 | `evaluated_at` | S | evaluator | wall-clock time of the run |
 | `evaluation_count` | N | evaluator | incremented every run |
 | `evaluation_error` | S | evaluator | set when a trip cannot be assessed (bad itinerary, risk artifacts missing); removed on the next success. No risk value is written in that case. |
+
+| `alert_state` | S | evaluator | JSON alert state (above) |
+| `alert_version` | N | evaluator | version of `alert_state`; every write is conditional on it (idempotency) |
+| `latest_decision` | S | evaluator | JSON `AlertDecision` of the last evaluation, sent or not |
+
+**FogAlerts** (PK `trip_id`, SK `sent_at`), one row per alert attempt, written by the evaluator: `level`, `kind`, `subject`, `message`, `reason`, `next_services` (JSON string), `decision_deadline`, `p_miss_typ`, `p_miss_pess`, `data_age_min` (numbers, absent when unavailable), `delivery_status` (`published` or `failed`), `message_id` or `error`, `dedupe_key`, `is_simulated` (BOOL). A failed publish still writes a row, so the in-app feed shows the alert; the alert is retried on the next tick.
 
 **FogStatusEvents** (PK `series_key`, SK `reported_at`): `series_key` S (`<train>#<origin travel date>`), `reported_at` S, `delay_min` N, `last_station` S, `received_at` S (optional), `source` S (`live`, `simulated`, `static`), `ttl` N (optional). The evaluator takes the newest event with `reported_at` ≤ now for train A's series.
 
@@ -101,5 +112,5 @@ The evaluator reads what the API and the simulator write, so the stored formats 
 
 | Method and path | Owner | Purpose |
 |---|---|---|
-| `GET /api/trips/{id}/alerts` | Person 1 | **Draft.** Alert history for a trip from DynamoDB `FogAlerts`: list of `{sent_at, level, p_miss_typ, p_miss_pess, data_age_min, message, next_services, delivery_status}`, newest first |
+| `GET /api/trips/{id}/alerts` | Person 1 | **Draft, implemented** in the `evaluate-trips` Lambda (`backend/handlers/evaluate_trips.py`, HTTP API route `/api/trips/{trip_id}/alerts`). Response `{trip_id, count, alerts: [...]}`, newest first, at most 50. Each alert has the `FogAlerts` fields above with `next_services` as a list. Unknown trip: `count` 0, not an error. Person 2's API can proxy it or the UI can call it directly (CORS `*`). |
 | Others | Person 2 | to be defined |
