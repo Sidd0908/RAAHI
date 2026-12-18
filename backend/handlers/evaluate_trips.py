@@ -1,18 +1,23 @@
 """evaluate_trips Lambda (Person 1).
 
-Phase 1 scope: AWS hello-world only. It proves the path EventBridge / API Gateway ->
-Lambda -> DynamoDB -> SNS email works end to end. The real evaluation loop
-(assess_transfer + decide_alert per trip) replaces `run_hello_world` in Phase 2-3.
+Phase 2: the evaluation loop. Every 15 minutes (EventBridge schedule) it reads each ACTIVE
+trip from FogTrips, the latest status of train A from FogStatusEvents, runs
+``assess_transfer`` and writes the RiskAssessment back to the trip
+(``raahi.intelligence.evaluator``). Alert decisions and SNS sending come in Phase 3.
 
-Behaviour:
-    * Scheduled (EventBridge) or manual invoke: writes one heartbeat row to FogAlerts and
-      publishes one test email to the SNS topic, at most once per IST day. The once-per-day
-      guard is a DynamoDB conditional write, so repeated or simultaneous invocations
-      cannot send duplicates (the same idempotency pattern the alert policy will use).
-    * API Gateway GET /health: returns table and topic names; sends nothing.
+Events handled:
+    * EventBridge schedule (source ``aws.events``): evaluate all ACTIVE trips.
+    * EventBridge ``DisruptionInjected`` (source ``raahi.simulator``, ``detail.trip_id``):
+      evaluate that trip right away.
+    * Manual invoke ``{"action": "evaluate"}`` or ``{"action": "evaluate", "trip_id": ...}``.
+    * Manual invoke ``{"action": "hello_world"}``: the Phase 1 test email, at most once per
+      IST day (conditional write in FogAlerts). The schedule no longer sends it.
+    * API Gateway GET /health: names of tables and topic and whether risk artifacts are
+      loaded in this container; sends nothing and loads nothing.
 
 Environment (set by infra/template.yaml):
-    TRIPS_TABLE, STATUS_TABLE, ALERTS_TABLE, ALERT_TOPIC_ARN
+    TRIPS_TABLE, STATUS_TABLE, ALERTS_TABLE, ALERT_TOPIC_ARN,
+    ARTIFACTS_BUCKET, ARTIFACTS_PREFIX (compiled delay distributions, gzip JSON)
 """
 
 from __future__ import annotations
@@ -85,13 +90,59 @@ def run_hello_world(now: datetime, source: str) -> dict:
     return {"sent": True, "day": day, "message_id": resp.get("MessageId")}
 
 
+def _store():
+    from raahi.intelligence.trip_store import TripStore
+    return TripStore(_client("dynamodb"), os.environ["TRIPS_TABLE"], os.environ["STATUS_TABLE"])
+
+
+def _load_artifacts():
+    from raahi.intelligence.evaluator import load_distributions_from_s3
+    bucket = os.environ.get("ARTIFACTS_BUCKET")
+    if not bucket:
+        raise RuntimeError("ARTIFACTS_BUCKET is not set")
+    return load_distributions_from_s3(_client("s3"), bucket, os.environ.get("ARTIFACTS_PREFIX", ""))
+
+
+_artifacts = None
+
+
+def _distributions():
+    global _artifacts
+    if _artifacts is None:
+        from raahi.intelligence.evaluator import CachedDistributions
+        _artifacts = CachedDistributions(_load_artifacts)
+    return _artifacts.get()
+
+
+def run_evaluation(now: datetime, trip_id: str | None, trigger: str) -> dict:
+    from raahi.intelligence.evaluator import evaluate_one, evaluate_trips
+    dist = _distributions()
+    store = _store()
+    summary = evaluate_one(store, trip_id, dist, now) if trip_id else evaluate_trips(store, dist, now)
+    out = summary.to_dict()
+    out.update({"trigger": trigger, "artifacts_loaded": dist is not None})
+    if dist is None:
+        out["artifacts_error"] = _artifacts.error if _artifacts else None
+    logger.info(json.dumps({"event": "evaluation_run", **out}))
+    return out
+
+
 def handler(event, context=None):
     now = datetime.now(timezone.utc)
     event = event or {}
     if event.get("requestContext", {}).get("http"):           # API Gateway HTTP API (payload v2)
         body = {"status": "ok", "service": "raahi-evaluate-trips", "time": now.astimezone(IST).isoformat(),
                 "tables": [os.environ.get(k) for k in ("TRIPS_TABLE", "STATUS_TABLE", "ALERTS_TABLE")],
-                "topic": os.environ.get("ALERT_TOPIC_ARN")}
+                "topic": os.environ.get("ALERT_TOPIC_ARN"),
+                "artifacts_loaded_in_container": bool(_artifacts and _artifacts._value is not None)}
         return {"statusCode": 200, "headers": {"content-type": "application/json"}, "body": json.dumps(body)}
-    source = "eventbridge" if event.get("source") == "aws.events" else "manual"
-    return run_hello_world(now, source)
+    if event.get("source") == "aws.events":                   # EventBridge schedule
+        return run_evaluation(now, None, "schedule")
+    if event.get("detail-type") == "DisruptionInjected":       # EventBridge event from the simulator
+        return run_evaluation(now, (event.get("detail") or {}).get("trip_id"), "disruption_injected")
+    action = event.get("action", "evaluate")
+    if action == "hello_world":
+        return run_hello_world(now, "manual")
+    if action == "evaluate":
+        return run_evaluation(now, event.get("trip_id"), "manual")
+    raise ValueError(f"unknown action {action!r}")
