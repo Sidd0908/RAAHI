@@ -653,4 +653,75 @@ describe("RAAHI Web App", () => {
       await screen.findByText(/Alert history unavailable: ALERTS_UPSTREAM_ERROR:/i),
     ).toBeInTheDocument();
   });
+
+  it("displays risk confidence label and text when present and tolerates missing confidence", async () => {
+    const tripWithConfidence: TripResponse = {
+      ...SAMPLE_TRIP,
+      trip_id: "trip-conf",
+      risk_status: "available",
+      risk_assessment: {
+        transfer_id: "xfer-trip-conf",
+        data_age_min: 4,
+        staleness_state: "fresh",
+        slack_typ_min: 18,
+        slack_pess_min: 8,
+        p_miss_typ: 0.18,
+        p_miss_pess: 0.42,
+        sample_count_n: 30,
+        quantiles: {},
+        fallback_level: "train_pair",
+        risk_label: "ORANGE",
+        reasons: ["pessimistic P(miss) 42% is at least 30%"],
+        assumptions: {},
+        scenario_applied: false,
+        is_simulated: true,
+        data_timestamp: "2026-12-19T21:00:00+05:30",
+        confidence: {
+          label: "strong",
+          text: "Based on 30 past runs of this train on this stretch (Sep 2024).",
+        },
+      },
+    };
+    const tripWithoutConfidence: TripResponse = {
+      ...tripWithConfidence,
+      trip_id: "trip-no-conf",
+      risk_assessment: {
+        ...tripWithConfidence.risk_assessment!,
+        confidence: null,
+      },
+    };
+
+    let postCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return new Response(JSON.stringify(HEALTH_OK), { status: 200 });
+        }
+        if (url.endsWith("/api/trips") && init?.method === "POST") {
+          postCount += 1;
+          return new Response(
+            JSON.stringify(postCount === 1 ? tripWithConfidence : tripWithoutConfidence),
+            { status: 201 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+    expect(await screen.findByText(/Risk: ORANGE/i)).toBeInTheDocument();
+    expect(screen.getByTestId("risk-confidence")).toHaveTextContent(
+      /Confidence:\s*strong\s*—\s*Based on 30 past runs of this train/i,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+    await screen.findByText(/Trip ID: trip-no-conf/i);
+    expect(screen.getByText(/Risk: ORANGE/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("risk-confidence")).not.toBeInTheDocument();
+  });
 });

@@ -129,7 +129,14 @@ class InMemoryTripRepository:
         self.status_events[trip_id].append(event)
 
     def list_status_events(self, trip_id: str) -> list["SimulatedStatusRecord"]:
-        return list(self.status_events.get(trip_id, []))
+        trip = self.trips.get(trip_id)
+        if trip is None:
+            return []
+        events = list(self.status_events.get(trip_id, []))
+        is_simulated_trip = trip.latest_sim_clock is not None
+        if is_simulated_trip:
+            return [e for e in events if e.source == "simulated"]
+        return [e for e in events if e.source != "simulated"]
 
     def list_alerts(
         self, trip_id: str, limit: int = DEFAULT_ALERT_HISTORY_LIMIT
@@ -238,7 +245,11 @@ class DynamoDBTripRepository:
         self.store.put_status_event(event.to_intelligence_status_event())
 
     def _query_status_events(
-        self, series_key: str, *, as_of: str | None = None
+        self,
+        series_key: str,
+        *,
+        as_of: str | None = None,
+        simulated_only: bool | None = None,
     ) -> list["SimulatedStatusRecord"]:
         from raahi.journey.simulator import SimulatedStatusRecord
 
@@ -258,6 +269,10 @@ class DynamoDBTripRepository:
             resp = self.client.query(**kwargs)
             for row in resp.get("Items", []):
                 ev = item_to_status_event(row)
+                if simulated_only is True and ev.source != "simulated":
+                    continue
+                if simulated_only is False and ev.source == "simulated":
+                    continue
                 events.append(
                     SimulatedStatusRecord(
                         series_key=ev.series_key,
@@ -280,7 +295,11 @@ class DynamoDBTripRepository:
         itinerary = json.loads(item["itinerary"]["S"])
         series_key = itinerary["leg_a"]["series_key"]
         sim_clock = item.get("sim_clock", {}).get("S")
-        return self._query_status_events(series_key, as_of=sim_clock)
+        return self._query_status_events(
+            series_key,
+            as_of=sim_clock,
+            simulated_only=sim_clock is not None,
+        )
 
     def list_alerts(
         self, trip_id: str, limit: int = DEFAULT_ALERT_HISTORY_LIMIT
@@ -298,7 +317,11 @@ class DynamoDBTripRepository:
         series_key = leg_a["series_key"]
         sim_clock = item.get("sim_clock", {}).get("S")
 
-        status_events = self._query_status_events(series_key, as_of=sim_clock)
+        status_events = self._query_status_events(
+            series_key,
+            as_of=sim_clock,
+            simulated_only=sim_clock is not None,
+        )
         cached = self._sim_states.get(trip_id)
         if cached is not None:
             # Synchronize authoritative events from DynamoDB while preserving local tick counter/mode.

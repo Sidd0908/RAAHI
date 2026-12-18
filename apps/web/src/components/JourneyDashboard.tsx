@@ -153,6 +153,13 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
                   <li key={idx}>{reason}</li>
                 ))}
               </ul>
+              {riskAssessment.confidence &&
+                (riskAssessment.confidence.label || riskAssessment.confidence.text) && (
+                  <p className="muted" data-testid="risk-confidence">
+                    Confidence: <strong>{riskAssessment.confidence.label}</strong>
+                    {riskAssessment.confidence.text ? ` — ${riskAssessment.confidence.text}` : ""}
+                  </p>
+                )}
               {trip.latest_decision && (
                 <p className="muted">
                   Alert Decision: <strong>{trip.latest_decision.level}</strong>

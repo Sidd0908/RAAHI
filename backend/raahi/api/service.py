@@ -401,19 +401,21 @@ class RaahiApiService:
             latest_reported_at=None,
             mode="normal",
         )
+        initial_sim_clock = sort_key_time(datetime.now(IST))
         record = TripRecord(
             trip_id=trip_id,
-            created_at=sort_key_time(datetime.now(IST)),
+            created_at=initial_sim_clock,
             email=email,
             itinerary=validated.to_dict(),
             simulator_state=sim_state,
+            latest_sim_clock=initial_sim_clock,
             recovery_candidates=recovery_candidates,
         )
         try:
             self.repository.save_trip(record)
         except Exception as exc:
             return self._storage_error_response(exc, operation="save trip")
-        return 201, self._build_trip_view(record)
+        return 201, self._build_trip_view(record, now=record.latest_sim_clock)
 
     @staticmethod
     def _storage_error_response(exc: Exception, *, operation: str) -> tuple[int, dict[str, Any]]:
@@ -764,7 +766,12 @@ class RaahiApiService:
         transfer = itinerary["transfer"]
         sim_state = record.simulator_state
 
-        latest_event = sim_state.events[-1] if sim_state.events else None
+        visible_events = (
+            sim_state.events
+            if isinstance(self.repository, DynamoDBTripRepository)
+            else self.repository.list_status_events(record.trip_id)
+        )
+        latest_event = visible_events[-1] if visible_events else None
         data_age_min: float | None = None
         if latest_event is not None:
             rep_dt = parse_iso_datetime(latest_event.reported_at)
@@ -900,13 +907,7 @@ class RaahiApiService:
         else:
             alerts_list = list(record.alerts)
 
-        if isinstance(self.repository, DynamoDBTripRepository):
-            recent_status_events = [e.to_dict() for e in sim_state.events[-20:]]
-        else:
-            recent_status_events = [
-                e.to_dict()
-                for e in self.repository.list_status_events(record.trip_id)[-20:]
-            ]
+        recent_status_events = [e.to_dict() for e in visible_events[-20:]]
 
         return {
             "trip_id": record.trip_id,
