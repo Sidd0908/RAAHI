@@ -78,7 +78,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T11:44:00+05:30"
+        "data_timestamp": "2026-12-18T11:44:00+05:30",
+        "confidence": {
+          "label": "strong",
+          "text": "Based on 22 past runs of this train on this stretch (Sep 2024)."
+        }
       }
     },
     {
@@ -158,7 +162,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T11:44:00+05:30"
+        "data_timestamp": "2026-12-18T11:44:00+05:30",
+        "confidence": {
+          "label": "moderate",
+          "text": "Based on 467 past trips of other trains into this station (Sep 2024); this train has too few runs of its own."
+        }
       }
     },
     {
@@ -239,7 +247,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T11:04:00+05:30"
+        "data_timestamp": "2026-12-18T11:04:00+05:30",
+        "confidence": {
+          "label": "moderate",
+          "text": "Based on 467 past trips of other trains into this station (Sep 2024); this train has too few runs of its own."
+        }
       }
     },
     {
@@ -312,7 +324,11 @@
         },
         "scenario_applied": false,
         "is_simulated": false,
-        "data_timestamp": null
+        "data_timestamp": null,
+        "confidence": {
+          "label": "strong",
+          "text": "Based on 30 past runs of this train on this stretch (Sep 2024)."
+        }
       }
     },
     {
@@ -376,7 +392,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T11:47:00+05:30"
+        "data_timestamp": "2026-12-18T11:47:00+05:30",
+        "confidence": {
+          "label": "not_needed",
+          "text": "The train has already reached the change station, so no history is needed."
+        }
       }
     },
     {
@@ -491,7 +511,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T11:44:00+05:30"
+        "data_timestamp": "2026-12-18T11:44:00+05:30",
+        "confidence": {
+          "label": "none",
+          "text": "Not enough past trips to give a miss chance; based on the time gap only."
+        }
       }
     },
     {
@@ -571,7 +595,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T14:25:00+05:30"
+        "data_timestamp": "2026-12-18T14:25:00+05:30",
+        "confidence": {
+          "label": "moderate",
+          "text": "Based on 3758 past trips of other trains into this station (Sep 2024); this train has too few runs of its own."
+        }
       }
     },
     {
@@ -651,7 +679,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T14:25:00+05:30"
+        "data_timestamp": "2026-12-18T14:25:00+05:30",
+        "confidence": {
+          "label": "moderate",
+          "text": "Based on 858 past trips of other trains into this station (Sep 2024); this train has too few runs of its own."
+        }
       }
     },
     {
@@ -732,7 +764,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T13:45:00+05:30"
+        "data_timestamp": "2026-12-18T13:45:00+05:30",
+        "confidence": {
+          "label": "moderate",
+          "text": "Based on 858 past trips of other trains into this station (Sep 2024); this train has too few runs of its own."
+        }
       }
     },
     {
@@ -807,7 +843,11 @@
         },
         "scenario_applied": false,
         "is_simulated": false,
-        "data_timestamp": null
+        "data_timestamp": null,
+        "confidence": {
+          "label": "moderate",
+          "text": "Based on 4181 past trips of other trains into this station (Sep 2024); this train has too few runs of its own."
+        }
       }
     },
     {
@@ -871,7 +911,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T14:28:00+05:30"
+        "data_timestamp": "2026-12-18T14:28:00+05:30",
+        "confidence": {
+          "label": "not_needed",
+          "text": "The train has already reached the change station, so no history is needed."
+        }
       }
     },
     {
@@ -986,7 +1030,11 @@
         },
         "scenario_applied": false,
         "is_simulated": true,
-        "data_timestamp": "2026-12-18T14:25:00+05:30"
+        "data_timestamp": "2026-12-18T14:25:00+05:30",
+        "confidence": {
+          "label": "none",
+          "text": "Not enough past trips to give a miss chance; based on the time gap only."
+        }
       }
     }
   ]

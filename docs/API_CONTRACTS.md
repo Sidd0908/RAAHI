@@ -56,6 +56,7 @@ Returned by `assess_transfer()` in `backend/raahi/intelligence/risk.py`. A full 
 | `scenario_applied` | boolean | True when a what-if delay (e.g. Fog Scenario) was added |
 | `is_simulated` | boolean | True when the status came from the simulator; the UI must label it |
 | `data_timestamp` | ISO 8601 \| null | `reported_at` of the status used |
+| `confidence` | object | **Draft addition, for Person 2 to confirm.** `{label, text}`: how much history stands behind P(miss), in plain words for the UI. `label` is `strong` (this train, this stretch, N of 20 or more), `moderate` (this train with a small N, or other trains into this station), `limited` (zone or network-wide history), `none` (no probability) or `not_needed` (train already at the transfer station). `text` is safe to show as is |
 
 ### AlertDecision (Person 1, draft)
 

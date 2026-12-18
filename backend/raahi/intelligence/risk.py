@@ -92,9 +92,39 @@ class RiskAssessment:
     scenario_applied: bool = False
     is_simulated: bool = False
     data_timestamp: str | None = None
+    confidence: dict = field(default_factory=dict)   # {label, text}; filled from N and fallback level
+
+    def __post_init__(self) -> None:
+        if not self.confidence:
+            self.confidence = confidence_label(self.fallback_level, self.sample_count_n)
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+# How much history stands behind P(miss), in plain words for the UI and the alerts. The cut-offs are
+# product choices (assumption), not findings: one month of data gives at most about 30 runs per train.
+CONFIDENCE_STRONG_N = 20
+
+
+def confidence_label(fallback_level: str | None, n: int | None) -> dict:
+    """Plain-language confidence from the history level used and its sample size N."""
+    if fallback_level == "reported_at_transfer":
+        return {"label": "not_needed",
+                "text": "The train has already reached the change station, so no history is needed."}
+    if not fallback_level or not n:
+        return {"label": "none",
+                "text": "Not enough past trips to give a miss chance; based on the time gap only."}
+    if fallback_level.startswith("train_pair"):
+        if n >= CONFIDENCE_STRONG_N:
+            return {"label": "strong", "text": f"Based on {n} past runs of this train on this stretch (Sep 2024)."}
+        return {"label": "moderate", "text": f"Based on {n} past runs of this train on this stretch (Sep 2024); "
+                                              "a small sample."}
+    if fallback_level.startswith("station"):
+        return {"label": "moderate", "text": f"Based on {n} past trips of other trains into this station "
+                                              "(Sep 2024); this train has too few runs of its own."}
+    return {"label": "limited", "text": f"Limited history for this route: based on {n} past trips across a wider "
+                                         "area (Sep 2024), not this station."}
 
 
 # ---------------------------------------------------------------------------

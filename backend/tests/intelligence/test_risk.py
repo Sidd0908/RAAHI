@@ -225,8 +225,21 @@ class AssessTransferTests(unittest.TestCase):
         d = assess_transfer(make_transfer(60), status(0), NOW, self.dist).to_dict()
         for f in ("transfer_id", "data_age_min", "staleness_state", "slack_typ_min", "slack_pess_min",
                   "p_miss_typ", "p_miss_pess", "sample_count_n", "quantiles", "fallback_level", "risk_label",
-                  "reasons", "assumptions", "scenario_applied", "is_simulated", "data_timestamp"):
+                  "reasons", "assumptions", "scenario_applied", "is_simulated", "data_timestamp", "confidence"):
             self.assertIn(f, d)
+        self.assertEqual(set(d["confidence"]), {"label", "text"})
+
+    def test_confidence_label_follows_level_and_n(self):
+        from raahi.intelligence.risk import confidence_label
+        self.assertEqual(confidence_label("train_pair", 30)["label"], "strong")
+        self.assertIn("30 past runs of this train", confidence_label("train_pair_delay", 30)["text"])
+        self.assertEqual(confidence_label("train_pair", 8)["label"], "moderate")
+        self.assertEqual(confidence_label("station_horizon_delay", 778)["label"], "moderate")
+        self.assertIn("778 past trips of other trains", confidence_label("station_horizon_delay", 778)["text"])
+        self.assertEqual(confidence_label("zone_horizon", 5000)["label"], "limited")
+        self.assertEqual(confidence_label("all_horizon_delay", 9000)["label"], "limited")
+        self.assertEqual(confidence_label(None, 0)["label"], "none")
+        self.assertEqual(confidence_label("reported_at_transfer", None)["label"], "not_needed")
 
 
 if __name__ == "__main__":

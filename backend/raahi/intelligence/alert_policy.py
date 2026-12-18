@@ -278,6 +278,9 @@ def build_message(kind: str, a: dict, transfer: Transfer, recovery: RecoveryPlan
     else:
         lines.append(f"P(miss) unavailable, based on slack only (pessimistic slack "
                      f"{a.get('slack_pess_min')} min).")
+    conf = (a.get("confidence") or {}).get("text")
+    if conf and a.get("fallback_level") != "reported_at_transfer":
+        lines.append(f"Confidence: {conf}")
     src = (a.get("assumptions") or {}).get("status_source", "none")
     if a.get("data_age_min") is None:
         lines.append("Data: no status received for this train (silent).")

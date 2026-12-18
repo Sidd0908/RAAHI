@@ -285,6 +285,13 @@ class RecoveryPlanTests(unittest.TestCase):
         _, msg = build_message("all_clear", on_time, TRANSFER, plan(), T0, None, False)
         self.assertNotIn("expected about", msg)
 
+    def test_message_includes_confidence_line(self):
+        a = assessment("ORANGE", p_pess=0.4, confidence={"label": "moderate", "text": "Based on 778 past trips."})
+        _, msg = build_message("escalation", a, TRANSFER, plan(), T0, None, False)
+        self.assertIn("Confidence: Based on 778 past trips.", msg)
+        _, msg = build_message("escalation", assessment("ORANGE", p_pess=0.4), TRANSFER, plan(), T0, None, False)
+        self.assertNotIn("Confidence:", msg)                  # no label stored: nothing invented
+
     def test_expected_arrival_uses_median_then_reported_delay(self):
         self.assertEqual(expected_arrival(TRANSFER, assessment()), ARR + timedelta(minutes=20))
         a = assessment(quantiles={}, assumptions={"reported_delay_min": 30, "scenario_extra_delay_min": 5})

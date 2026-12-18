@@ -28,7 +28,7 @@ def _samples() -> list[dict]:
 
 def test_fixture_fields_match_contract_exactly():
     fields = _contract_fields("RiskAssessment")
-    assert len(fields) == 16
+    assert len(fields) == 17
     for s in _samples():
         assert list(s["risk_assessment"].keys()) == fields, s["scenario"]
 
