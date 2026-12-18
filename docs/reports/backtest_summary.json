@@ -1,0 +1,500 @@
+{
+ "meta": {
+  "split_date": "2024-09-20",
+  "train_rows": 852294,
+  "all_rows": 1282325,
+  "test_from": "2024-09-21",
+  "test_to": "2024-09-30",
+  "pairs_found": 1311320,
+  "sample_rate": 0.05,
+  "findings": [
+   "At 120 min before arrival the typical miss chance beats a constant base-rate guess by 41% (Brier skill score).",
+   "Against B's scheduled departure (what the model predicts, since it ignores B's own delay) the typical miss chance is close to the observed rate in every bucket (Brier 0.0585). Against B's actual departure it over-warns, because B was often late as well: the safe side, by design.",
+   "Largest calibration gap (typical, vs B's actual departure): bucket 50% to 70%, predicted 59.4% vs 35.3% actually missed (2,100 cases).",
+   "Observed miss rate by level: GREEN 1.0%, YELLOW 5.2%, ORANGE 14.3%, RED 54.6%.",
+   "Brier (typical) by warning time: 60 min 0.0567, 120 min 0.0624, 240 min 0.0743 (closer to arrival should be lower)."
+  ]
+ },
+ "by_horizon": {
+  "60": {
+   "cases": 61094,
+   "cases_with_probability": 61094,
+   "cases_without_probability": 0,
+   "observed_miss_rate": 0.11588699381281305,
+   "brier_typical": 0.056657639014796875,
+   "brier_pessimistic": 0.08735407209955151,
+   "brier_constant_base_rate": 0.10245719847784207,
+   "calibration_typical": [
+    {
+     "bucket": "0% to 5%",
+     "cases": 38353,
+     "predicted": 0.007127322504106588,
+     "observed": 0.00636195343258676
+    },
+    {
+     "bucket": "5% to 15%",
+     "cases": 7577,
+     "predicted": 0.08303291540187409,
+     "observed": 0.03537019928731688
+    },
+    {
+     "bucket": "15% to 30%",
+     "cases": 3665,
+     "predicted": 0.20869593451568894,
+     "observed": 0.08731241473396999
+    },
+    {
+     "bucket": "30% to 50%",
+     "cases": 2365,
+     "predicted": 0.3859629598308668,
+     "observed": 0.18308668076109938
+    },
+    {
+     "bucket": "50% to 70%",
+     "cases": 1864,
+     "predicted": 0.5944397532188841,
+     "observed": 0.315450643776824
+    },
+    {
+     "bucket": "70% to 100%",
+     "cases": 7270,
+     "predicted": 0.9119851444291609,
+     "observed": 0.7189821182943604
+    }
+   ],
+   "calibration_pessimistic": [
+    {
+     "bucket": "0% to 5%",
+     "cases": 34778,
+     "predicted": 0.00745149519811375,
+     "observed": 0.0049456552993271605
+    },
+    {
+     "bucket": "5% to 15%",
+     "cases": 7475,
+     "predicted": 0.08392172575250835,
+     "observed": 0.022608695652173914
+    },
+    {
+     "bucket": "15% to 30%",
+     "cases": 3853,
+     "predicted": 0.21017402024396575,
+     "observed": 0.049312224240851285
+    },
+    {
+     "bucket": "30% to 50%",
+     "cases": 2648,
+     "predicted": 0.3857779078549849,
+     "observed": 0.09743202416918428
+    },
+    {
+     "bucket": "50% to 70%",
+     "cases": 2123,
+     "predicted": 0.5952974564295808,
+     "observed": 0.19218087611869994
+    },
+    {
+     "bucket": "70% to 100%",
+     "cases": 10217,
+     "predicted": 0.9198966036997162,
+     "observed": 0.575805030830968
+    }
+   ],
+   "calibration_typical_b_on_time": [
+    {
+     "bucket": "0% to 5%",
+     "cases": 38353,
+     "predicted": 0.007127322504106588,
+     "observed": 0.009934033843506374
+    },
+    {
+     "bucket": "5% to 15%",
+     "cases": 7577,
+     "predicted": 0.08303291540187409,
+     "observed": 0.06348158901940082
+    },
+    {
+     "bucket": "15% to 30%",
+     "cases": 3665,
+     "predicted": 0.20869593451568894,
+     "observed": 0.17326057298772168
+    },
+    {
+     "bucket": "30% to 50%",
+     "cases": 2365,
+     "predicted": 0.3859629598308668,
+     "observed": 0.36194503171247355
+    },
+    {
+     "bucket": "50% to 70%",
+     "cases": 1864,
+     "predicted": 0.5944397532188841,
+     "observed": 0.5799356223175965
+    },
+    {
+     "bucket": "70% to 100%",
+     "cases": 7270,
+     "predicted": 0.9119851444291609,
+     "observed": 0.920907840440165
+    }
+   ],
+   "brier_typical_b_on_time": 0.045969437227387305,
+   "per_label": {
+    "GREEN": {
+     "cases": 39728,
+     "observed_miss_rate": 0.006720700765203383
+    },
+    "YELLOW": {
+     "cases": 6378,
+     "observed_miss_rate": 0.041392285983066796
+    },
+    "ORANGE": {
+     "cases": 3684,
+     "observed_miss_rate": 0.11183496199782844
+    },
+    "RED": {
+     "cases": 11304,
+     "observed_miss_rate": 0.5429051663128096
+    }
+   },
+   "by_history_level": {
+    "station_horizon": {
+     "cases": 46095,
+     "brier_typical": 0.06467535066926998
+    },
+    "train_pair": {
+     "cases": 14462,
+     "brier_typical": 0.029635078135804176
+    },
+    "zone_horizon": {
+     "cases": 533,
+     "brier_typical": 0.09690245566604128
+    },
+    "station": {
+     "cases": 4,
+     "brier_typical": 0.0
+    }
+   }
+  },
+  "120": {
+   "cases": 56623,
+   "cases_with_probability": 56623,
+   "cases_without_probability": 0,
+   "observed_miss_rate": 0.12094025396040478,
+   "brier_typical": 0.062365454065309155,
+   "brier_pessimistic": 0.08965964540045565,
+   "brier_constant_base_rate": 0.10631370893239758,
+   "calibration_typical": [
+    {
+     "bucket": "0% to 5%",
+     "cases": 32107,
+     "predicted": 0.009086784813280593,
+     "observed": 0.008658547980191236
+    },
+    {
+     "bucket": "5% to 15%",
+     "cases": 8846,
+     "predicted": 0.0834657020122089,
+     "observed": 0.036174542165950715
+    },
+    {
+     "bucket": "15% to 30%",
+     "cases": 4483,
+     "predicted": 0.2101949587329913,
+     "observed": 0.10707115770689271
+    },
+    {
+     "bucket": "30% to 50%",
+     "cases": 2980,
+     "predicted": 0.38699724832214766,
+     "observed": 0.20201342281879195
+    },
+    {
+     "bucket": "50% to 70%",
+     "cases": 2100,
+     "predicted": 0.5938862380952381,
+     "observed": 0.35333333333333333
+    },
+    {
+     "bucket": "70% to 100%",
+     "cases": 6107,
+     "predicted": 0.8961166038971672,
+     "observed": 0.7247420992303913
+    }
+   ],
+   "calibration_pessimistic": [
+    {
+     "bucket": "0% to 5%",
+     "cases": 28929,
+     "predicted": 0.009485246638321409,
+     "observed": 0.007051747381520273
+    },
+    {
+     "bucket": "5% to 15%",
+     "cases": 8642,
+     "predicted": 0.08415333256190696,
+     "observed": 0.02557278407775978
+    },
+    {
+     "bucket": "15% to 30%",
+     "cases": 4522,
+     "predicted": 0.2110825519681557,
+     "observed": 0.0654577620521893
+    },
+    {
+     "bucket": "30% to 50%",
+     "cases": 3336,
+     "predicted": 0.38787835731414866,
+     "observed": 0.12529976019184652
+    },
+    {
+     "bucket": "50% to 70%",
+     "cases": 2453,
+     "predicted": 0.5961389726865063,
+     "observed": 0.25112107623318386
+    },
+    {
+     "bucket": "70% to 100%",
+     "cases": 8741,
+     "predicted": 0.9044429355908935,
+     "observed": 0.5826564466308203
+    }
+   ],
+   "calibration_typical_b_on_time": [
+    {
+     "bucket": "0% to 5%",
+     "cases": 32107,
+     "predicted": 0.009086784813280593,
+     "observed": 0.012800946834023733
+    },
+    {
+     "bucket": "5% to 15%",
+     "cases": 8846,
+     "predicted": 0.0834657020122089,
+     "observed": 0.06432285778883111
+    },
+    {
+     "bucket": "15% to 30%",
+     "cases": 4483,
+     "predicted": 0.2101949587329913,
+     "observed": 0.1891590452821771
+    },
+    {
+     "bucket": "30% to 50%",
+     "cases": 2980,
+     "predicted": 0.38699724832214766,
+     "observed": 0.37416107382550334
+    },
+    {
+     "bucket": "50% to 70%",
+     "cases": 2100,
+     "predicted": 0.5938862380952381,
+     "observed": 0.6114285714285714
+    },
+    {
+     "bucket": "70% to 100%",
+     "cases": 6107,
+     "predicted": 0.8961166038971672,
+     "observed": 0.894383494350745
+    }
+   ],
+   "brier_typical_b_on_time": 0.058489929984988434,
+   "per_label": {
+    "GREEN": {
+     "cases": 34678,
+     "observed_miss_rate": 0.00960262990945268
+    },
+    "YELLOW": {
+     "cases": 7415,
+     "observed_miss_rate": 0.05232636547538773
+    },
+    "ORANGE": {
+     "cases": 4468,
+     "observed_miss_rate": 0.14256938227394808
+    },
+    "RED": {
+     "cases": 10062,
+     "observed_miss_rate": 0.5456171735241503
+    }
+   },
+   "by_history_level": {
+    "station_horizon": {
+     "cases": 43376,
+     "brier_typical": 0.06988777909512173
+    },
+    "train_pair": {
+     "cases": 13017,
+     "brier_typical": 0.036477683029883995
+    },
+    "zone_horizon": {
+     "cases": 228,
+     "brier_typical": 0.10981052416666667
+    },
+    "station": {
+     "cases": 2,
+     "brier_typical": 0.0
+    }
+   }
+  },
+  "240": {
+   "cases": 48202,
+   "cases_with_probability": 48202,
+   "cases_without_probability": 0,
+   "observed_miss_rate": 0.13045101862993236,
+   "brier_typical": 0.07432432441745156,
+   "brier_pessimistic": 0.09882236582672918,
+   "brier_constant_base_rate": 0.1134335503683454,
+   "calibration_typical": [
+    {
+     "bucket": "0% to 5%",
+     "cases": 22552,
+     "predicted": 0.011948195282014898,
+     "observed": 0.012903511883646683
+    },
+    {
+     "bucket": "5% to 15%",
+     "cases": 9974,
+     "predicted": 0.08473858030880288,
+     "observed": 0.04451574092640866
+    },
+    {
+     "bucket": "15% to 30%",
+     "cases": 5274,
+     "predicted": 0.20971008722032614,
+     "observed": 0.10731892301858172
+    },
+    {
+     "bucket": "30% to 50%",
+     "cases": 3409,
+     "predicted": 0.3864363156350836,
+     "observed": 0.22235259606922853
+    },
+    {
+     "bucket": "50% to 70%",
+     "cases": 2226,
+     "predicted": 0.5904050763701707,
+     "observed": 0.35669362084456424
+    },
+    {
+     "bucket": "70% to 100%",
+     "cases": 4767,
+     "predicted": 0.881822005454164,
+     "observed": 0.7205789804908748
+    }
+   ],
+   "calibration_pessimistic": [
+    {
+     "bucket": "0% to 5%",
+     "cases": 20146,
+     "predicted": 0.012304502134418744,
+     "observed": 0.01092028194182468
+    },
+    {
+     "bucket": "5% to 15%",
+     "cases": 9586,
+     "predicted": 0.0850670352597538,
+     "observed": 0.03473815981639892
+    },
+    {
+     "bucket": "15% to 30%",
+     "cases": 5270,
+     "predicted": 0.21172857685009489,
+     "observed": 0.07400379506641366
+    },
+    {
+     "bucket": "30% to 50%",
+     "cases": 3691,
+     "predicted": 0.3880063668382552,
+     "observed": 0.16228664318612843
+    },
+    {
+     "bucket": "50% to 70%",
+     "cases": 2556,
+     "predicted": 0.5925828638497653,
+     "observed": 0.27699530516431925
+    },
+    {
+     "bucket": "70% to 100%",
+     "cases": 6953,
+     "predicted": 0.8907843808428018,
+     "observed": 0.5807565079821659
+    }
+   ],
+   "calibration_typical_b_on_time": [
+    {
+     "bucket": "0% to 5%",
+     "cases": 22552,
+     "predicted": 0.011948195282014898,
+     "observed": 0.018091521816246896
+    },
+    {
+     "bucket": "5% to 15%",
+     "cases": 9974,
+     "predicted": 0.08473858030880288,
+     "observed": 0.06968117104471626
+    },
+    {
+     "bucket": "15% to 30%",
+     "cases": 5274,
+     "predicted": 0.20971008722032614,
+     "observed": 0.1831626848691695
+    },
+    {
+     "bucket": "30% to 50%",
+     "cases": 3409,
+     "predicted": 0.3864363156350836,
+     "observed": 0.37870343209152246
+    },
+    {
+     "bucket": "50% to 70%",
+     "cases": 2226,
+     "predicted": 0.5904050763701707,
+     "observed": 0.5709793351302785
+    },
+    {
+     "bucket": "70% to 100%",
+     "cases": 4767,
+     "predicted": 0.881822005454164,
+     "observed": 0.8619676945668135
+    }
+   ],
+   "brier_typical_b_on_time": 0.07625906571449317,
+   "per_label": {
+    "GREEN": {
+     "cases": 26399,
+     "observed_miss_rate": 0.01553089132164097
+    },
+    "YELLOW": {
+     "cases": 8603,
+     "observed_miss_rate": 0.06195513193072184
+    },
+    "ORANGE": {
+     "cases": 4813,
+     "observed_miss_rate": 0.17577394556409723
+    },
+    "RED": {
+     "cases": 8387,
+     "observed_miss_rate": 0.5364254202933111
+    }
+   },
+   "by_history_level": {
+    "station_horizon": {
+     "cases": 37210,
+     "brier_typical": 0.08036450284869659
+    },
+    "train_pair": {
+     "cases": 10890,
+     "brier_typical": 0.05319903581267217
+    },
+    "zone_horizon": {
+     "cases": 100,
+     "brier_typical": 0.1287886641
+    },
+    "station": {
+     "cases": 2,
+     "brier_typical": 0.0007840800000000002
+    }
+   }
+  }
+ }
+}
