@@ -47,3 +47,6 @@ cdk.out/
 *.swp
 .DS_Store
 Thumbs.db
+
+# network-off rehearsal output (scripts/intelligence/offline_demo.py --outbox)
+demo_outbox/
