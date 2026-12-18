@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from raahi.intelligence.alert_policy import (  # noqa: E402
-    AlertState, RecoveryPlan, decide_alert, expected_arrival, plan_recovery,
+    AlertState, RecoveryPlan, build_message, decide_alert, expected_arrival, plan_recovery,
 )
 from raahi.intelligence.config import BUFFER_PROFILES, AlertConfig  # noqa: E402
 from raahi.intelligence.risk import Transfer  # noqa: E402
@@ -257,6 +257,33 @@ class RecoveryPlanTests(unittest.TestCase):
         rp = plan_recovery([], ARR, 15)
         self.assertEqual(rp.next_services, ())
         self.assertIn("no onward service", rp.note)
+
+    def test_same_time_twins_share_one_slot(self):
+        dep, arr = (ARR + timedelta(minutes=90)).isoformat(), (ARR + timedelta(minutes=500)).isoformat()
+        cands = [{"train_number": "20940", "departure": dep, "arrival": arr},
+                 {"train_number": "19408", "departure": dep, "arrival": arr},
+                 {"train_number": "14207", "departure": (ARR + timedelta(minutes=108)).isoformat(),
+                  "arrival": (ARR + timedelta(minutes=520)).isoformat()}]
+        rp = plan_recovery(cands, ARR, 15)
+        self.assertEqual([s["train_number"] for s in rp.next_services], ["19408", "14207"])
+        self.assertEqual(rp.next_services[0]["same_times_as"], ["20940"])
+        self.assertNotIn("same_times_as", cands[1])          # input candidates are not modified
+        _, msg = build_message("escalation", assessment("ORANGE", p_pess=0.4), TRANSFER, rp, T0, None, False)
+        self.assertIn("19408 dep", msg)
+        self.assertIn("(or 20940, same times on a different running day; check which runs on your date)", msg)
+        self.assertIn("14207 dep", msg)
+
+    def test_message_shows_expected_arrival_only_with_status(self):
+        _, msg = build_message("escalation", assessment("ORANGE", p_pess=0.4), TRANSFER, plan(), T0, None, False)
+        self.assertIn(f"arrives BE {ARR:%d %b %H:%M} (scheduled), expected about "
+                      f"{ARR + timedelta(minutes=20):%d %b %H:%M} (20 min late);", msg)
+        _, msg = build_message("silent_feed", assessment("YELLOW", state="silent", age=None), TRANSFER, plan(),
+                               T0, None, False)
+        self.assertIn("(scheduled); train 14205", msg)
+        self.assertNotIn("expected about", msg)
+        on_time = assessment(quantiles={"arrival_delay_min": {"p50": 0}})
+        _, msg = build_message("all_clear", on_time, TRANSFER, plan(), T0, None, False)
+        self.assertNotIn("expected about", msg)
 
     def test_expected_arrival_uses_median_then_reported_delay(self):
         self.assertEqual(expected_arrival(TRANSFER, assessment()), ARR + timedelta(minutes=20))

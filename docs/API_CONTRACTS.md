@@ -69,7 +69,7 @@ Returned by `decide_alert()` (`backend/raahi/intelligence/alert_policy.py`). Rul
 | `kind` | `escalation` \| `deadline` \| `silent_feed` \| `all_clear` \| null | Why it is sent; null when `send` is false. The silent-feed notice and all-clear are kinds, not extra levels, so `level` keeps the four-value scale |
 | `reason` | string | Plain-language rule that decided it (sent or not) |
 | `subject`, `message` | string | Email subject and body; both start with `[SIMULATED]` when the status is simulated. Empty when `send` is false |
-| `next_services` | object[] | Up to two `{train_number, departure, arrival, ...}` from `FogTrips.recovery_candidates`; empty list with a "none found" line in the message when there are none |
+| `next_services` | object[] | Up to two `{train_number, departure, arrival, ...}` from `FogTrips.recovery_candidates`, plus optional `same_times_as` (list of train numbers with identical times, shown in the same slot); empty list with a "none found" line in the message when there are none |
 | `decision_deadline` | ISO 8601 \| null | First next service's departure minus the minimum buffer, or null with the reason in `message` |
 | `dedupe_key` | string | `<trip_id>#<kind or none>#<level>#v<state version>` |
 | `is_simulated` | boolean | |
