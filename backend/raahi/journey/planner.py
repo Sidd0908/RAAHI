@@ -791,13 +791,23 @@ def plan_journeys_raptor(
         arrival_offset_min = max(
             0, round((last_arr_dt - fastest_arrival_dt).total_seconds() / 60)
         )
-        # Lower score is better: arrival time + transfer penalty + buffer reliability penalty.
-        ranking_score = arrival_offset_min + transfer_count * 45 + reliability_penalty
+        reliability_rank = {
+            "direct": 0,
+            "comfortable": 1,
+            "moderate": 2,
+            "tight": 3,
+        }.get(overall_reliability, 4)
+        # Strict ranking priority per spec:
+        #   1. Earliest arrival time
+        #   2. Fewer transfers
+        #   3. Better transfer-buffer reliability (plus larger slack above min)
+        #   4. Deterministic tie-breakers (total duration, train numbers, departure)
+        ranking_score = arrival_offset_min
         leg_chain = tuple(leg.train_number for leg in planned_legs)
         sort_key = (
-            ranking_score,
             last_arr_dt,
             transfer_count,
+            reliability_rank,
             -(min_slack if min_slack is not None else 10**6),
             total_duration_min,
             leg_chain,

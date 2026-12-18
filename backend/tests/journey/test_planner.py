@@ -156,20 +156,53 @@ class PlannerRaptorTests(unittest.TestCase):
         self.assertIsNone(direct[0].handoff_payload)
 
     def test_deterministic_ranking_prefers_earlier_arrival_fewer_transfers_and_safer_buffer(self) -> None:
+        # Dedicated tie/trade-off fixtures verifying strict priority order:
+        #   1) Earliest arrival (even with 1 transfer) beats slower direct
+        #   2) Same arrival -> fewer transfers beats more transfers
+        #   3) Same arrival & transfers -> better buffer reliability beats tight buffer
+        rows = [
+            # Option A: 1 transfer, arrives 03:00 PM (earliest arrival)
+            _row("20001", "Early A1", 1, "ORG", "Origin", 0, "08:00 AM", "08:00 AM"),
+            _row("20001", "Early A1", 2, "HUB", "Hub", 200, "10:00 AM", "10:05 AM"),
+            _row("20002", "Early A2", 1, "HUB", "Hub", 0, "10:40 AM", "10:40 AM"),
+            _row("20002", "Early A2", 2, "DST", "Dest", 300, "03:00 PM", "03:00 PM"),
+            # Option B: 0 transfers (direct), arrives 04:00 PM
+            _row("20003", "Direct Mid", 1, "ORG", "Origin", 0, "09:00 AM", "09:00 AM"),
+            _row("20003", "Direct Mid", 2, "DST", "Dest", 500, "04:00 PM", "04:00 PM"),
+            # Option C: 1 transfer comfortable (40m wait), arrives 04:00 PM
+            _row("20004", "Tie Comfort 1", 1, "ORG", "Origin", 0, "09:00 AM", "09:00 AM"),
+            _row("20004", "Tie Comfort 1", 2, "HUB3", "Hub Three", 200, "11:00 AM", "11:05 AM"),
+            _row("20005", "Tie Comfort 2", 1, "HUB3", "Hub Three", 0, "11:40 AM", "11:40 AM"),
+            _row("20005", "Tie Comfort 2", 2, "DST", "Dest", 300, "04:00 PM", "04:00 PM"),
+            # Option D: 1 transfer tight (20m wait), arrives 04:00 PM
+            _row("20006", "Tie Tight 1", 1, "ORG", "Origin", 0, "09:15 AM", "09:15 AM"),
+            _row("20006", "Tie Tight 1", 2, "HUB2", "Hub Two", 200, "11:40 AM", "11:45 AM"),
+            _row("20007", "Tie Tight 2", 1, "HUB2", "Hub Two", 0, "12:00 PM", "12:00 PM"),
+            _row("20007", "Tie Tight 2", 2, "DST", "Dest", 300, "04:00 PM", "04:00 PM"),
+            # Option E: 2 transfers, arrives 04:00 PM (loses to 0- & 1-transfer at 04:00 PM)
+            _row("20008", "ThreeLeg 1", 1, "ORG", "Origin", 0, "07:00 AM", "07:00 AM"),
+            _row("20008", "ThreeLeg 1", 2, "H1", "Stop 1", 150, "09:00 AM", "09:05 AM"),
+            _row("20009", "ThreeLeg 2", 1, "H1", "Stop 1", 0, "09:40 AM", "09:40 AM"),
+            _row("20009", "ThreeLeg 2", 2, "H2", "Stop 2", 150, "12:00 PM", "12:05 PM"),
+            _row("20010", "ThreeLeg 3", 1, "H2", "Stop 2", 0, "12:40 PM", "12:40 PM"),
+            _row("20010", "ThreeLeg 3", 2, "DST", "Dest", 200, "04:00 PM", "04:00 PM"),
+        ]
+        tt = TimetableIndex.from_rows(rows)
+        si = StationIndex.from_rows(rows)
         r1 = plan_journeys_raptor(
-            self.timetable,
-            self.stations,
-            origin_station="HWH",
-            destination_station="DLI",
+            tt,
+            si,
+            origin_station="ORG",
+            destination_station="DST",
             travel_date="2026-12-18",
-            transfer_type="different_platform",
+            transfer_type="different_platform",  # min 15, typ 25, max 35
             max_transfers=2,
         )
         r2 = plan_journeys_raptor(
-            self.timetable,
-            self.stations,
-            origin_station="HWH",
-            destination_station="DLI",
+            tt,
+            si,
+            origin_station="ORG",
+            destination_station="DST",
             travel_date="2026-12-18",
             transfer_type="different_platform",
             max_transfers=2,
@@ -178,13 +211,18 @@ class PlannerRaptorTests(unittest.TestCase):
             [c.candidate_id for c in r1.candidates],
             [c.candidate_id for c in r2.candidates],
         )
-        # 13009->14205 arrives 16:00 on day 0 with 40 min buffer (comfortable), outranking
-        # slow direct (23:30) and cross-midnight (05:00 +1 day)
+        ordered_chains = [tuple(leg.train_number for leg in c.legs) for c in r1.candidates]
         self.assertEqual(
-            tuple(leg.train_number for leg in r1.candidates[0].legs),
-            ("13009", "14205"),
+            ordered_chains[:5],
+            [
+                ("20001", "20002"),  # 15:00 earliest arrival beats direct 16:00
+                ("20003",),          # 16:00, 0 transfers
+                ("20004", "20005"),  # 16:00, 1 transfer, comfortable (40m)
+                ("20006", "20007"),  # 16:00, 1 transfer, tight (20m)
+                ("20008", "20009", "20010"),  # 16:00, 2 transfers
+            ],
         )
-        self.assertEqual(r1.candidates[0].rank, 1)
+        self.assertEqual([c.rank for c in r1.candidates[:5]], [1, 2, 3, 4, 5])
 
     def test_multiday_first_leg_preserves_origin_travel_date_series_key(self) -> None:
         # 17010 starts day 0 at S1 (10:00 PM), stops at HWH on day+1 at 06:00 AM -> BE day+1 08:00 PM
@@ -285,6 +323,19 @@ class PlannerRaptorTests(unittest.TestCase):
         # Prefers H2 (40 min wait) over H1 (20 min wait) for the same train pair
         self.assertEqual(res.candidates[0].transfers[0].station_code, "H2")
         self.assertIn("-H2-", res.candidates[0].transfers[0].transfer_id)
+
+    def test_no_route_returns_empty_candidates_and_honest_message(self) -> None:
+        # Reverse direction MTC -> HWH has no scheduled path in the synthetic network
+        res = plan_journeys_raptor(
+            self.timetable,
+            self.stations,
+            origin_station="MTC",
+            destination_station="HWH",
+            travel_date="2026-12-18",
+            max_transfers=2,
+        )
+        self.assertEqual(res.candidates, ())
+        self.assertIn("No feasible journeys found", res.message)
 
 
 if __name__ == "__main__":
