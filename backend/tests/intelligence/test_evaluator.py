@@ -172,7 +172,7 @@ class EvaluatorTests(unittest.TestCase):
         return self.db.tables["trips"][(trip_id, None)]
 
     def test_assesses_active_trip_with_latest_status(self):
-        self.store.put_trip(trip_to_item("T-1", itinerary(), WALL))
+        self.store.put_trip(trip_to_item("T-1", itinerary(), WALL, sim_clock=WALL))
         self.store.put_status_event(status(5, minutes_ago=40))
         self.store.put_status_event(status(5, minutes_ago=5))
         s = evaluate_trips(self.store, self.dist, WALL)
@@ -185,6 +185,24 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(item["evaluation_count"], {"N": "1"})
         self.assertEqual(item["assessed_at"]["S"], sort_key_time(WALL))
         self.assertEqual(s.labels, {a["risk_label"]: 1})
+
+    def test_real_trip_never_reads_a_simulated_report(self):
+        self.store.put_trip(trip_to_item("T-1", itinerary(), WALL))          # no sim clock: a real trip
+        self.store.put_status_event(status(10, minutes_ago=30, source="live"))
+        self.store.put_status_event(status(90, minutes_ago=5))                 # newer, but simulated
+        evaluate_trips(self.store, self.dist, WALL)
+        a = loads(self.trip(), "latest_assessment")
+        self.assertFalse(a["is_simulated"])
+        self.assertEqual(a["data_age_min"], 30)                                # the live report was used
+
+    def test_simulated_trip_never_reads_a_live_report(self):
+        self.store.put_trip(trip_to_item("T-1", itinerary(), WALL, sim_clock=WALL))
+        self.store.put_status_event(status(10, minutes_ago=30))                # simulated
+        self.store.put_status_event(status(90, minutes_ago=5, source="live"))  # newer, but live
+        evaluate_trips(self.store, self.dist, WALL)
+        a = loads(self.trip(), "latest_assessment")
+        self.assertTrue(a["is_simulated"])
+        self.assertEqual(a["data_age_min"], 30)
 
     def test_no_status_gives_silent_assessment_not_an_error(self):
         self.store.put_trip(trip_to_item("T-1", itinerary(), WALL))

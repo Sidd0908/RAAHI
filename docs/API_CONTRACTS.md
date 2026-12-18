@@ -90,7 +90,7 @@ The evaluator reads what the API and the simulator write, so the stored formats 
 | `created_at` | S | API | |
 | `email` | S | API | optional |
 | `itinerary` | S | API | JSON of `ValidatedItinerary.to_dict()`: `leg_a.series_key` and `transfer` (with `buffer_profile`) are read |
-| `sim_clock` | S | API / simulator | optional; when set, the evaluator uses it as "now" and ignores status reported after it |
+| `sim_clock` | S | API / simulator | optional; when set, the evaluator uses it as "now" and ignores status reported after it. It also marks the trip as simulated: a trip with `sim_clock` reads only `source = "simulated"` status reports, a trip without it reads only `source = "live"` reports (both share the same `series_key`), and only trips without it are polled by the live feed. Set it when the trip is created, not at the first simulate call |
 | `recovery_candidates` | S | API | optional JSON list `[{train_number, train_name, departure, arrival}]` of onward services from the transfer station, from `find_next_services` at creation (use a wide look-ahead, e.g. 12 h, and a larger `limit` than 2). The evaluator picks the first two that leave at least the minimum buffer after the *expected* arrival, and derives the decision deadline from them. Without it, alerts say next services are unavailable. |
 | `ttl` | N | API | optional epoch seconds |
 | `latest_assessment` | S | evaluator | JSON `RiskAssessment` |

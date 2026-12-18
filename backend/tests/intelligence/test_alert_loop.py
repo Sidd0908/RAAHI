@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from handlers import evaluate_trips as handler_mod  # noqa: E402
 from raahi.intelligence.evaluator import apply_alert_policy, evaluate_trips  # noqa: E402
-from raahi.intelligence.trip_store import StoredTrip, TripStore, trip_to_item  # noqa: E402
+from raahi.intelligence.trip_store import StoredTrip, TripStore, sort_key_time, trip_to_item  # noqa: E402
 from test_evaluator import (  # noqa: E402
     WALL, ConditionalCheckFailedException, FakeDynamo, itinerary, status,
 )
@@ -80,6 +80,7 @@ class AlertLoopTests(unittest.TestCase):
         self.dist = make_distributions()
 
     def add_trip(self, trip_id="T-1", margin=40, candidates=CANDIDATES, delay=None, **kw):
+        kw.setdefault("sim_clock", WALL)                       # simulated trip: reads simulated reports
         self.store.put_trip(trip_to_item(trip_id, itinerary(margin_min=margin), WALL,
                                          recovery_candidates=candidates, **kw))
         if delay is not None:
@@ -92,6 +93,9 @@ class AlertLoopTests(unittest.TestCase):
         return self.store.alert_history(trip_id)
 
     def tick(self, pub, minutes=0, items=None):
+        for item in self.db.tables["trips"].values():           # the simulator moves the sim clock
+            if "sim_clock" in item:
+                item["sim_clock"] = {"S": sort_key_time(WALL + timedelta(minutes=minutes))}
         return evaluate_trips(self.store, self.dist, WALL + timedelta(minutes=minutes), items=items, publish=pub)
 
     def test_sends_once_then_quiet_and_writes_history(self):

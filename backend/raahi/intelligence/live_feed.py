@@ -163,8 +163,8 @@ def poll_live(store: TripStore, fetch: Fetcher, now: datetime, items: Iterable[d
         except Exception as exc:                    # a malformed trip must not stop the feed
             summary.errors.append(f"{item.get('trip_id', {}).get('S', '?')}: {type(exc).__name__}")
     for key, (train, date) in series.items():
-        latest = store.latest_status(key, now)
-        if (latest and latest.source == "live"
+        latest = store.latest_status(key, now, source="live")
+        if (latest
                 and (now - to_datetime(latest.received_at or latest.reported_at)).total_seconds()
                 < cfg.min_interval_min * 60):
             summary.skip("fresh_enough")
