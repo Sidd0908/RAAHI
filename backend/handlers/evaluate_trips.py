@@ -16,6 +16,8 @@ Events handled:
     * Before each schedule or manual evaluation the live feed runs when ``RAILRADAR_KEY_PARAM``
       names an SSM SecureString holding a RailRadar key (``raahi.intelligence.live_feed``).
     * API Gateway GET /api/trips/{trip_id}/alerts: alert history, newest first.
+    * API Gateway POST /api/risk: stateless what-if risk (``raahi.intelligence.risk_api``); reads and
+      writes no table.
     * API Gateway GET /health: names of tables and topic and whether risk artifacts are
       loaded in this container; sends nothing and loads nothing.
 
@@ -143,11 +145,18 @@ def _live_fetcher():
 
 
 def run_live_feed(now: datetime, store) -> dict:
-    fetch = _live_fetcher()
-    if fetch is None:
-        return {"enabled": False}
-    from raahi.intelligence.live_feed import poll_live
-    out = poll_live(store, fetch, now).to_dict()
+    """Never stops the evaluation: if the feed fails as a whole, trips are assessed on the last
+    report they have, and the data age (staleness) tells the passenger how old it is."""
+    try:
+        fetch = _live_fetcher()
+        if fetch is None:
+            return {"enabled": False}
+        from raahi.intelligence.live_feed import poll_live
+        out = poll_live(store, fetch, now).to_dict()
+    except Exception as exc:
+        out = {"enabled": True, "failed": f"{type(exc).__name__}: {exc}"}
+        logger.error(json.dumps({"event": "live_feed_failed", "error": out["failed"]}))
+        return out
     out["enabled"] = True
     logger.info(json.dumps({"event": "live_feed_run", **out}))
     return out
@@ -160,6 +169,27 @@ def alert_history_response(trip_id: str) -> dict:
     body = {"trip_id": trip_id, "count": len(rows), "alerts": rows}
     return {"statusCode": 200, "headers": {"content-type": "application/json",
                                            "access-control-allow-origin": "*"}, "body": json.dumps(body)}
+
+
+_JSON_HEADERS = {"content-type": "application/json", "access-control-allow-origin": "*"}
+
+
+def risk_api_response(event: dict, now: datetime) -> dict:
+    """POST /api/risk: same risk library as the evaluator, nothing stored (docs/API_CONTRACTS.md)."""
+    import base64
+    from raahi.intelligence.risk_api import risk_response
+    raw = event.get("body") or ""
+    try:
+        if event.get("isBase64Encoded"):
+            raw = base64.b64decode(raw).decode("utf-8")
+        body = json.loads(raw) if raw else None
+    except (ValueError, UnicodeDecodeError):
+        return {"statusCode": 400, "headers": _JSON_HEADERS,
+                "body": json.dumps({"error": "INVALID_JSON", "message": "body must be JSON"})}
+    status, payload = risk_response(body, _distributions(), now)
+    logger.info(json.dumps({"event": "risk_api", "status": status, "error": payload.get("error"),
+                            "label": (payload.get("risk") or {}).get("risk_label")}))
+    return {"statusCode": status, "headers": _JSON_HEADERS, "body": json.dumps(payload, default=str)}
 
 
 def _load_artifacts():
@@ -203,6 +233,8 @@ def handler(event, context=None):
     now = datetime.now(timezone.utc)
     event = event or {}
     http = event.get("requestContext", {}).get("http")
+    if http and http.get("method") == "POST" and http.get("path", "").rstrip("/").endswith("/api/risk"):
+        return risk_api_response(event, now)
     if http and (event.get("pathParameters") or {}).get("trip_id"):   # GET /api/trips/{trip_id}/alerts
         return alert_history_response(event["pathParameters"]["trip_id"])
     if http:                                                  # API Gateway HTTP API (payload v2)

@@ -114,4 +114,23 @@ The evaluator reads what the API and the simulator write, so the stored formats 
 | Method and path | Owner | Purpose |
 |---|---|---|
 | `GET /api/trips/{id}/alerts` | Person 1 | **Draft, implemented** in the `evaluate-trips` Lambda (`backend/handlers/evaluate_trips.py`, HTTP API route `/api/trips/{trip_id}/alerts`). Response `{trip_id, count, alerts: [...]}`, newest first, at most 50. Each alert has the `FogAlerts` fields above with `next_services` as a list. Unknown trip: `count` 0, not an error. Person 2's API can proxy it or the UI can call it directly (CORS `*`). |
+| `POST /api/risk` | Person 1 | **Draft for Person 2, implemented** in the `evaluate-trips` Lambda (`backend/raahi/intelligence/risk_api.py`, HTTP API route `/api/risk`). Stateless what-if risk for the slider: the same `assess_transfer` as the evaluator; reads and writes no table. Request and response below. CORS `*` with a preflight answered by API Gateway (header `content-type` allowed). |
 | Others | Person 2 | to be defined |
+
+### `POST /api/risk` (draft)
+
+Request body (JSON):
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `transfer.station_code`, `arriving_train`, `departing_train` | string | yes | Transfer station T, train A, train B |
+| `transfer.scheduled_arrival`, `scheduled_departure` | ISO 8601 with offset | yes | A at T, B from T; departure must be after arrival |
+| `transfer.transfer_type` | string | no | `same_platform` (8/12/20), `different_platform` (15/25/35, default) or `big_junction` (20/35/50) |
+| `transfer.buffer_profile` | `{min, typical, max}` | no | Custom buffer in minutes (0 to 180, min ≤ typical ≤ max); overrides `transfer_type` |
+| `status` | object or null | no | Latest report of train A: `delay_min` (0 to 1440), `last_station`, `reported_at` (ISO with offset), `source` (`live`, `simulated` default, `static`), optional `travel_date`. Null or missing: no status (delay 0 at origin, full staleness penalty) |
+| `now` | ISO 8601 with offset | no | Evaluation time; default `status.reported_at`, else the server time |
+| `what_if_delay_min` | integer | no | 0 to 720, default 0. Added to A's expected arrival as a scenario |
+
+Response `200`: `{"risk": RiskAssessment, "inputs": {what_if_delay_min, now, status_source, buffer_profile}}`. `risk.scenario_applied` is true when `what_if_delay_min` > 0. **Labelling:** a non-zero what-if delay is not real data, so `risk.is_simulated` is true (show `[SIMULATED]`, same rule as the simulator); otherwise it follows `status.source`.
+
+Errors (`{"error": CODE, "message": text}`): `400` with `INVALID_JSON`, `MISSING_FIELD`, `INVALID_TIME`, `INVALID_TRANSFER`, `INVALID_BUFFER`, `INVALID_NUMBER` or `INVALID_STATUS`; `503 ARTIFACTS_UNAVAILABLE` when the delay history is not loaded yet. Missing history for a route is not an error: the assessment comes back slack-only with `p_miss_*` null, as in the evaluator.

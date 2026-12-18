@@ -83,13 +83,13 @@ def evaluate_trip(store: TripStore, item: dict, distributions: DelayDistribution
         status = store.latest_status(trip.arriving_series_key(), now, source=trip.status_source)
         transfer = trip.transfer()
         assessment = assess_transfer(transfer, status, now, distributions)
-    except Exception as exc:  # one bad trip must not stop the loop
+        a = assessment.to_dict()
+        store.write_assessment(trip.trip_id, a, now, wall_now)
+    except Exception as exc:  # one bad trip (or one failed read/write for it) must not stop the loop
         msg = f"{type(exc).__name__}: {exc}"
         logger.warning(json.dumps({"event": "evaluate_trip_error", "trip_id": trip_id, "error": msg}))
-        store.write_error(trip_id, msg, wall_now)
+        _record_error(store, trip_id, msg, wall_now)
         return None, msg, None
-    a = assessment.to_dict()
-    store.write_assessment(trip.trip_id, a, now, wall_now)
     outcome = None
     if store.alerts_table:
         try:
@@ -104,6 +104,15 @@ def evaluate_trip(store: TripStore, item: dict, distributions: DelayDistribution
                             "status_found": status is not None, "clock": "sim" if trip.sim_clock else "wall",
                             "alert": outcome}))
     return assessment.risk_label, None, outcome
+
+
+def _record_error(store: TripStore, trip_id: str, msg: str, wall_now: datetime) -> None:
+    """Best effort: if DynamoDB is failing, writing the error can fail too; the log still has it."""
+    try:
+        store.write_error(trip_id, msg, wall_now)
+    except Exception as exc:
+        logger.warning(json.dumps({"event": "write_error_failed", "trip_id": trip_id,
+                                   "error": f"{type(exc).__name__}: {exc}"}))
 
 
 def _is_conflict(exc: Exception) -> bool:
@@ -142,14 +151,29 @@ def apply_alert_policy(store: TripStore, trip: StoredTrip, a: dict, now: str, wa
     except Exception as exc:
         err = f"{type(exc).__name__}: {exc}"
         back = replace(old, version=new.version + 1)
-        store.write_alert_state(trip.trip_id, back.to_dict(), {**d, "send": False,
-                                "reason": f"publish failed, will retry: {err}"}, new.version)
-        store.put_alert(trip.trip_id, wall_now, d, a, "failed", error=err)
+        try:
+            store.write_alert_state(trip.trip_id, back.to_dict(), {**d, "send": False,
+                                    "reason": f"publish failed, will retry: {err}"}, new.version)
+        except Exception as exc2:   # the claim stays, so this alert will not be retried: say so loudly
+            logger.error(json.dumps({**log, "result": "rollback_failed", "error": err,
+                                     "rollback_error": f"{type(exc2).__name__}: {exc2}"}))
+        _put_alert_logged(store, trip.trip_id, wall_now, d, a, "failed", log, error=err)
         logger.warning(json.dumps({**log, "result": "failed", "error": err}))
         return "failed"
-    store.put_alert(trip.trip_id, wall_now, d, a, "published", message_id=message_id)
+    _put_alert_logged(store, trip.trip_id, wall_now, d, a, "published", log, message_id=message_id)
     logger.info(json.dumps({**log, "result": "sent", "message_id": message_id}))
     return "sent"
+
+
+def _put_alert_logged(store: TripStore, trip_id: str, wall_now: datetime, d: dict, a: dict, status: str,
+                      log: dict, **kw) -> None:
+    """The history row is a record of what already happened (email sent or failed). If writing it
+    fails, the outcome stays true and the gap is logged; it must not turn a sent email into a resend."""
+    try:
+        store.put_alert(trip_id, wall_now, d, a, status, **kw)
+    except Exception as exc:
+        logger.error(json.dumps({**log, "result": "history_write_failed", "delivery_status": status,
+                                 "error": f"{type(exc).__name__}: {exc}"}))
 
 
 def evaluate_trips(store: TripStore, distributions: DelayDistributions | None, wall_now: datetime,
@@ -160,7 +184,11 @@ def evaluate_trips(store: TripStore, distributions: DelayDistributions | None, w
     for item in (store.active_trips() if items is None else items):
         summary.trips_seen += 1
         if items is None:   # the status index may not project every attribute; read the full item
-            item = store.get_trip(item["trip_id"]["S"]) or item
+            try:
+                item = store.get_trip(item["trip_id"]["S"]) or item
+            except Exception as exc:   # keep going; evaluate_trip reports what is missing
+                logger.warning(json.dumps({"event": "get_trip_failed", "trip_id": item["trip_id"]["S"],
+                                           "error": f"{type(exc).__name__}: {exc}"}))
         label, err, alert = evaluate_trip(store, item, distributions, wall_now, publish, alert_cfg)
         if alert:
             summary.alerts[alert] = summary.alerts.get(alert, 0) + 1
