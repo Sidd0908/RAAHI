@@ -136,10 +136,20 @@ def resolve_buffer_profile(
         )
 
     if custom_buffer is not None:
+        if not isinstance(custom_buffer, Mapping):
+            raise JourneyValidationError(
+                "INVALID_BUFFER_PROFILE",
+                f"Invalid custom buffer_profile {custom_buffer!r}: expected object with min, typical, max",
+            )
         try:
-            minimum = int(custom_buffer["min"])
-            typical = int(custom_buffer["typical"])
-            maximum = int(custom_buffer["max"])
+            raw_min = custom_buffer["min"]
+            raw_typ = custom_buffer["typical"]
+            raw_max = custom_buffer["max"]
+            if any(isinstance(v, bool) for v in (raw_min, raw_typ, raw_max)):
+                raise ValueError("buffer values must be integers, not booleans")
+            minimum = int(raw_min)
+            typical = int(raw_typ)
+            maximum = int(raw_max)
             profile = BufferProfile(minimum=minimum, typical=typical, maximum=maximum)
         except (KeyError, TypeError, ValueError) as exc:
             raise JourneyValidationError(
