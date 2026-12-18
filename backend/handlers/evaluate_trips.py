@@ -145,11 +145,18 @@ def _live_fetcher():
 
 
 def run_live_feed(now: datetime, store) -> dict:
-    fetch = _live_fetcher()
-    if fetch is None:
-        return {"enabled": False}
-    from raahi.intelligence.live_feed import poll_live
-    out = poll_live(store, fetch, now).to_dict()
+    """Never stops the evaluation: if the feed fails as a whole, trips are assessed on the last
+    report they have, and the data age (staleness) tells the passenger how old it is."""
+    try:
+        fetch = _live_fetcher()
+        if fetch is None:
+            return {"enabled": False}
+        from raahi.intelligence.live_feed import poll_live
+        out = poll_live(store, fetch, now).to_dict()
+    except Exception as exc:
+        out = {"enabled": True, "failed": f"{type(exc).__name__}: {exc}"}
+        logger.error(json.dumps({"event": "live_feed_failed", "error": out["failed"]}))
+        return out
     out["enabled"] = True
     logger.info(json.dumps({"event": "live_feed_run", **out}))
     return out
