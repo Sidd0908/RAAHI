@@ -31,6 +31,7 @@ export interface HealthResponse {
     compiled_distributions_available: boolean;
     compiled_dir: string | null;
   };
+  storage_mode?: string;
   active_trips: number;
 }
 
@@ -144,6 +145,8 @@ export interface TripResponse {
     tick_count: number;
     emitted_count: number;
     latest_event: StatusEvent | null;
+    storage_mode?: string;
+    status_events?: StatusEvent[];
     disruption_events: DisruptionEventRecord[];
   };
   evaluation_meta: {
