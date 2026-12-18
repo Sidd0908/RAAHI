@@ -724,4 +724,202 @@ describe("RAAHI Web App", () => {
     expect(screen.getByText(/Risk: ORANGE/i)).toBeInTheDocument();
     expect(screen.queryByTestId("risk-confidence")).not.toBeInTheDocument();
   });
+
+  it("shows 'No updates yet' instead of STALE FEED before first update and integrates POST /api/risk slider", async () => {
+    const silentNoStatusTrip: TripResponse = {
+      ...SAMPLE_TRIP,
+      trip_id: "trip-slider1",
+      latest_status: null,
+      data_age_min: null,
+      risk_status: "available",
+      risk_assessment: {
+        transfer_id: "xfer-trip-slider1",
+        data_age_min: null,
+        staleness_state: "silent",
+        slack_typ_min: 53,
+        slack_pess_min: 23,
+        p_miss_typ: 0.02,
+        p_miss_pess: 0.09,
+        sample_count_n: 30,
+        quantiles: {},
+        fallback_level: "train_pair",
+        risk_label: "GREEN",
+        reasons: ["On baseline schedule"],
+        assumptions: {},
+        scenario_applied: false,
+        is_simulated: false,
+        data_timestamp: null,
+        confidence: { label: "strong", text: "Based on 30 past runs." },
+      },
+    };
+
+    const capturedRiskBodies: Array<Record<string, unknown>> = [];
+    let failMode: "none" | "artifacts" | "bad_request" | "race" = "none";
+    let resolveSlowRisk!: (res: Response) => void;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return new Response(JSON.stringify(HEALTH_OK), { status: 200 });
+        }
+        if (url.endsWith("/api/trips") && init?.method === "POST") {
+          return new Response(JSON.stringify(silentNoStatusTrip), { status: 201 });
+        }
+        if (url.endsWith("/api/risk") && init?.method === "POST") {
+          const parsed = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
+          capturedRiskBodies.push(parsed);
+          if (failMode === "bad_request") {
+            return new Response(
+              JSON.stringify({
+                error: "INVALID_WHAT_IF_DELAY",
+                message: "what_if_delay_min must be between 0 and 720.",
+              }),
+              { status: 400 },
+            );
+          }
+          if (failMode === "artifacts") {
+            return new Response(
+              JSON.stringify({
+                error: "ARTIFACTS_UNAVAILABLE",
+                message: "Delay history is not loaded; try again shortly.",
+              }),
+              { status: 503 },
+            );
+          }
+          if (failMode === "race") {
+            return new Promise<Response>((resolve) => {
+              resolveSlowRisk = resolve;
+            });
+          }
+          const delayMin = Number(parsed.what_if_delay_min ?? 0);
+          return new Response(
+            JSON.stringify({
+              risk: {
+                transfer_id: "xfer-trip-slider1",
+                data_age_min: null,
+                staleness_state: "silent",
+                slack_typ_min: -12,
+                slack_pess_min: -42,
+                p_miss_typ: null,
+                p_miss_pess: null,
+                sample_count_n: 0,
+                quantiles: {},
+                fallback_level: null,
+                risk_label: "RED",
+                reasons: [`Scenario adds ${delayMin} min to expected arrival.`],
+                assumptions: {},
+                scenario_applied: delayMin > 0,
+                is_simulated: delayMin > 0,
+                data_timestamp: null,
+                confidence: { label: "none", text: "Not enough past trips." },
+              },
+              inputs: {
+                what_if_delay_min: delayMin,
+                now: silentNoStatusTrip.evaluated_at,
+                status_source: "none",
+                buffer_profile: { min: 15, typical: 25, max: 35 },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Track Journey/i }));
+
+    expect(await screen.findByText(/Trip ID: trip-slider1/i)).toBeInTheDocument();
+    // Before any status update: show "No updates yet", never STALE FEED (? min old), never delayed at HWH
+    expect(screen.getAllByText(/No updates yet/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/STALE FEED/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/delayed at HWH/i)).not.toBeInTheDocument();
+
+    // Slide to +65 min -> debounced 300ms call to POST /api/risk
+    const slider = screen.getByLabelText(/Additional Hypothetical Delay/i) as HTMLInputElement;
+    fireEvent.change(slider, { target: { value: "65" } });
+
+    await waitFor(
+      () => {
+        expect(capturedRiskBodies.length).toBe(1);
+      },
+      { timeout: 1500 },
+    );
+
+    const req = capturedRiskBodies[0];
+    expect(req.what_if_delay_min).toBe(65);
+    expect(req.trip_id).toBeUndefined();
+    expect(req.scenario_extra_delay_min).toBeUndefined();
+    expect(req.now).toBe(silentNoStatusTrip.evaluated_at);
+    expect(req.status).toBeNull();
+
+    // Shows hypothetical RED + [SIMULATED] + null probability fallback to slack separately from Original GREEN
+    expect(await screen.findByText(/Hypothetical Risk Assessment \(\+65 min\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Original Risk Assessment/i)).toBeInTheDocument();
+    expect(screen.getByText(/\[SIMULATED\] SCENARIO/i)).toBeInTheDocument();
+    expect(screen.getByText(/Miss probabilities unavailable for this route/i)).toBeInTheDocument();
+    expect(screen.getByText(/-12 min \/ -42 min/i)).toBeInTheDocument();
+
+    // 400 validation error surfaces error banner cleanly
+    failMode = "bad_request";
+    fireEvent.click(screen.getByRole("button", { name: /Evaluate Scenario/i }));
+    expect(
+      await screen.findByText(/INVALID_WHAT_IF_DELAY: what_if_delay_min must be between 0 and 720/i),
+    ).toBeInTheDocument();
+
+    // 503 ARTIFACTS_UNAVAILABLE displays honest unavailable error without fake probabilities
+    failMode = "artifacts";
+    fireEvent.change(slider, { target: { value: "90" } });
+    expect(
+      await screen.findByText(/Risk service unavailable \(ARTIFACTS_UNAVAILABLE\)/i, {}, { timeout: 1500 }),
+    ).toBeInTheDocument();
+
+    // Stale async response cancelled on new request (never overwrites)
+    failMode = "race";
+    fireEvent.click(screen.getByRole("button", { name: /Evaluate Scenario/i }));
+    failMode = "none";
+    fireEvent.change(slider, { target: { value: "120" } });
+    await waitFor(() => expect(capturedRiskBodies.length).toBe(5), { timeout: 1500 });
+    resolveSlowRisk(
+      new Response(
+        JSON.stringify({
+          risk: { ...silentNoStatusTrip.risk_assessment, risk_label: "YELLOW" },
+          inputs: {
+            what_if_delay_min: 90,
+            now: silentNoStatusTrip.evaluated_at,
+            status_source: "none",
+            buffer_profile: { min: 15, typical: 25, max: 35 },
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    expect(
+      await screen.findByText(/Hypothetical Risk Assessment \(\+120 min\)/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Hypothetical Risk Assessment \(\+90 min\)/i)).not.toBeInTheDocument();
+  });
+
+  it("displays backend disconnected and browser offline states honestly", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+
+    render(<App />);
+    expect(
+      await screen.findByText(/Backend API disconnected: could not reach the RAAHI server/i),
+    ).toBeInTheDocument();
+
+    fireEvent(window, new Event("offline"));
+    expect(
+      await screen.findByText(/Browser offline: UI shell is running locally/i),
+    ).toBeInTheDocument();
+  });
 });
