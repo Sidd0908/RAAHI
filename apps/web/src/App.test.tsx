@@ -922,4 +922,386 @@ describe("RAAHI Web App", () => {
       await screen.findByText(/Browser offline: UI shell is running locally/i),
     ).toBeInTheDocument();
   });
+
+  it("supports Mode B RAPTOR search, per-transfer worst-case /api/risk, slack fallback, and 2-leg-only monitoring handoff", async () => {
+    const planPayload = {
+      origin_station: "HWH",
+      origin_name: "Howrah",
+      destination_station: "DLI",
+      destination_name: "Delhi",
+      travel_date: "2026-12-18",
+      departure_after: "2026-12-18T00:00:00+05:30",
+      max_transfers: 2,
+      transfer_type: "different_platform",
+      buffer_profile: { min: 15, typical: 25, max: 35 },
+      count: 3,
+      message: "Found 3 feasible journey candidate(s) from HWH to DLI on 2026-12-18.",
+      candidates: [
+        {
+          candidate_id: "cand-2leg",
+          rank: 1,
+          travel_date: "2026-12-18",
+          origin_station: "HWH",
+          destination_station: "DLI",
+          departure_time: "2026-12-18T08:00:00+05:30",
+          arrival_time: "2026-12-19T04:20:00+05:30",
+          total_duration_min: 1220,
+          transfer_count: 1,
+          legs: [
+            {
+              train_number: "13009",
+              train_name: "Doon Express",
+              series_key: "13009#2026-12-18",
+              origin_station: "HWH",
+              origin_name: "Howrah",
+              destination_station: "BE",
+              destination_name: "Bareilly",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-18T08:00:00+05:30",
+              scheduled_arrival: "2026-12-18T22:18:00+05:30",
+              duration_min: 858,
+              origin_stop_seq: 1,
+              destination_stop_seq: 3,
+              distance_km: 1215,
+            },
+            {
+              train_number: "14205",
+              train_name: "Ayodhya Express",
+              series_key: "14205#2026-12-18",
+              origin_station: "BE",
+              origin_name: "Bareilly",
+              destination_station: "DLI",
+              destination_name: "Delhi",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-18T23:36:00+05:30",
+              scheduled_arrival: "2026-12-19T04:20:00+05:30",
+              duration_min: 284,
+              origin_stop_seq: 2,
+              destination_stop_seq: 3,
+              distance_km: 244,
+            },
+          ],
+          transfers: [
+            {
+              transfer_id: "xfer-cand1",
+              station_code: "BE",
+              station_name: "Bareilly",
+              arriving_train: "13009",
+              departing_train: "14205",
+              scheduled_arrival: "2026-12-18T22:18:00+05:30",
+              scheduled_departure: "2026-12-18T23:36:00+05:30",
+              transfer_duration_min: 78,
+              transfer_type: "different_platform",
+              buffer_profile: { min: 15, typical: 25, max: 35 },
+              slack_above_min_min: 63,
+              buffer_reliability: "comfortable",
+            },
+          ],
+          min_buffer_slack_min: 63,
+          buffer_reliability: "comfortable",
+          ranking_score: 45,
+          monitoring_eligible: true,
+          monitoring_reason: "Eligible for two-leg monitoring via POST /api/trips.",
+          handoff_payload: {
+            train_a: "13009",
+            origin_station: "HWH",
+            transfer_station: "BE",
+            train_b: "14205",
+            destination_station: "DLI",
+            travel_date: "2026-12-18",
+            transfer_type: "different_platform",
+            allow_next_day_transfer: false,
+            b_departure_date: "2026-12-18",
+          },
+        },
+        {
+          candidate_id: "cand-3leg",
+          rank: 2,
+          travel_date: "2026-12-18",
+          origin_station: "HWH",
+          destination_station: "DLI",
+          departure_time: "2026-12-18T07:00:00+05:30",
+          arrival_time: "2026-12-19T06:00:00+05:30",
+          total_duration_min: 1380,
+          transfer_count: 2,
+          legs: [
+            {
+              train_number: "16001",
+              train_name: "Leg One",
+              series_key: "16001#2026-12-18",
+              origin_station: "HWH",
+              origin_name: "Howrah",
+              destination_station: "PNBE",
+              destination_name: "Patna",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-18T07:00:00+05:30",
+              scheduled_arrival: "2026-12-18T10:00:00+05:30",
+              duration_min: 180,
+              origin_stop_seq: 1,
+              destination_stop_seq: 2,
+              distance_km: 530,
+            },
+            {
+              train_number: "16002",
+              train_name: "Leg Two",
+              series_key: "16002#2026-12-18",
+              origin_station: "PNBE",
+              origin_name: "Patna",
+              destination_station: "CNB",
+              destination_name: "Kanpur",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-18T10:40:00+05:30",
+              scheduled_arrival: "2026-12-18T14:00:00+05:30",
+              duration_min: 200,
+              origin_stop_seq: 1,
+              destination_stop_seq: 2,
+              distance_km: 450,
+            },
+            {
+              train_number: "16003",
+              train_name: "Leg Three",
+              series_key: "16003#2026-12-18",
+              origin_station: "CNB",
+              origin_name: "Kanpur",
+              destination_station: "DLI",
+              destination_name: "Delhi",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-18T14:20:00+05:30",
+              scheduled_arrival: "2026-12-19T06:00:00+05:30",
+              duration_min: 940,
+              origin_stop_seq: 1,
+              destination_stop_seq: 2,
+              distance_km: 440,
+            },
+          ],
+          transfers: [
+            {
+              transfer_id: "xfer-cand2-a",
+              station_code: "PNBE",
+              station_name: "Patna",
+              arriving_train: "16001",
+              departing_train: "16002",
+              scheduled_arrival: "2026-12-18T10:00:00+05:30",
+              scheduled_departure: "2026-12-18T10:40:00+05:30",
+              transfer_duration_min: 40,
+              transfer_type: "different_platform",
+              buffer_profile: { min: 15, typical: 25, max: 35 },
+              slack_above_min_min: 25,
+              buffer_reliability: "comfortable",
+            },
+            {
+              transfer_id: "xfer-cand2-b",
+              station_code: "CNB",
+              station_name: "Kanpur",
+              arriving_train: "16002",
+              departing_train: "16003",
+              scheduled_arrival: "2026-12-18T14:00:00+05:30",
+              scheduled_departure: "2026-12-18T14:20:00+05:30",
+              transfer_duration_min: 20,
+              transfer_type: "different_platform",
+              buffer_profile: { min: 15, typical: 25, max: 35 },
+              slack_above_min_min: 5,
+              buffer_reliability: "tight",
+            },
+          ],
+          min_buffer_slack_min: 5,
+          buffer_reliability: "tight",
+          ranking_score: 210,
+          monitoring_eligible: false,
+          monitoring_reason: "Multi-transfer (3-leg) journey cannot be sent directly to two-leg monitoring.",
+          handoff_payload: null,
+        },
+        {
+          candidate_id: "cand-direct",
+          rank: 3,
+          travel_date: "2026-12-18",
+          origin_station: "HWH",
+          destination_station: "DLI",
+          departure_time: "2026-12-18T06:00:00+05:30",
+          arrival_time: "2026-12-19T08:00:00+05:30",
+          total_duration_min: 1560,
+          transfer_count: 0,
+          legs: [
+            {
+              train_number: "12301",
+              train_name: "Direct Slow",
+              series_key: "12301#2026-12-18",
+              origin_station: "HWH",
+              origin_name: "Howrah",
+              destination_station: "DLI",
+              destination_name: "Delhi",
+              origin_travel_date: "2026-12-18",
+              scheduled_departure: "2026-12-18T06:00:00+05:30",
+              scheduled_arrival: "2026-12-19T08:00:00+05:30",
+              duration_min: 1560,
+              origin_stop_seq: 1,
+              destination_stop_seq: 2,
+              distance_km: 1450,
+            },
+          ],
+          transfers: [],
+          min_buffer_slack_min: null,
+          buffer_reliability: "direct",
+          ranking_score: 300,
+          monitoring_eligible: false,
+          monitoring_reason: "Direct single-train journey has no transfer connection to monitor.",
+          handoff_payload: null,
+        },
+      ],
+    };
+
+    const createdTripPosts: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return new Response(JSON.stringify(HEALTH_OK), { status: 200 });
+        }
+        if (url.endsWith("/api/journeys/plan") && init?.method === "POST") {
+          return new Response(JSON.stringify(planPayload), { status: 200 });
+        }
+        if (url.endsWith("/api/risk") && init?.method === "POST") {
+          const parsed = JSON.parse(String(init.body || "{}")) as {
+            transfer: { transfer_id: string };
+          };
+          const xferId = parsed.transfer.transfer_id;
+          if (xferId === "xfer-cand1") {
+            return new Response(
+              JSON.stringify({
+                risk: {
+                  transfer_id: xferId,
+                  data_age_min: null,
+                  staleness_state: "silent",
+                  slack_typ_min: 18,
+                  slack_pess_min: 2,
+                  p_miss_typ: 0.14,
+                  p_miss_pess: 0.31,
+                  sample_count_n: 22,
+                  quantiles: {},
+                  fallback_level: "train_pair",
+                  risk_label: "ORANGE",
+                  reasons: ["Baseline tightness"],
+                  assumptions: {},
+                  scenario_applied: false,
+                  is_simulated: false,
+                  data_timestamp: null,
+                  confidence: { label: "strong", text: "Based on 22 past runs." },
+                },
+                inputs: {
+                  what_if_delay_min: 0,
+                  now: "2026-12-18T12:00:00+05:30",
+                  status_source: "none",
+                  buffer_profile: { min: 15, typical: 25, max: 35 },
+                },
+              }),
+              { status: 200 },
+            );
+          }
+          if (xferId === "xfer-cand2-a") {
+            return new Response(
+              JSON.stringify({
+                risk: {
+                  transfer_id: xferId,
+                  data_age_min: null,
+                  staleness_state: "silent",
+                  slack_typ_min: 15,
+                  slack_pess_min: 5,
+                  p_miss_typ: 0.04,
+                  p_miss_pess: 0.11,
+                  sample_count_n: 12,
+                  quantiles: {},
+                  fallback_level: "station_horizon_delay",
+                  risk_label: "GREEN",
+                  reasons: ["Low delay history"],
+                  assumptions: {},
+                  scenario_applied: false,
+                  is_simulated: false,
+                  data_timestamp: null,
+                  confidence: { label: "moderate", text: "Based on 12 station runs." },
+                },
+                inputs: {
+                  what_if_delay_min: 0,
+                  now: "2026-12-18T12:00:00+05:30",
+                  status_source: "none",
+                  buffer_profile: { min: 15, typical: 25, max: 35 },
+                },
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              risk: {
+                transfer_id: xferId,
+                data_age_min: null,
+                staleness_state: "silent",
+                slack_typ_min: -5,
+                slack_pess_min: -35,
+                p_miss_typ: null,
+                p_miss_pess: null,
+                sample_count_n: 0,
+                quantiles: {},
+                fallback_level: null,
+                risk_label: "RED",
+                reasons: ["Insufficient buffer at Kanpur"],
+                assumptions: {},
+                scenario_applied: false,
+                is_simulated: false,
+                data_timestamp: null,
+                confidence: { label: "none", text: "Not enough historical samples." },
+              },
+              inputs: {
+                what_if_delay_min: 0,
+                now: "2026-12-18T12:00:00+05:30",
+                status_source: "none",
+                buffer_profile: { min: 15, typical: 25, max: 35 },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/api/trips") && init?.method === "POST") {
+          createdTripPosts.push(JSON.parse(String(init.body || "{}")) as Record<string, unknown>);
+          return new Response(JSON.stringify(SAMPLE_TRIP), { status: 201 });
+        }
+        if (url.endsWith(`/api/trips/${SAMPLE_TRIP.trip_id}/alerts`)) {
+          return new Response(
+            JSON.stringify({ trip_id: SAMPLE_TRIP.trip_id, count: 0, alerts: [] }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByText(/3892 trains ready/i);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Mode B: Find Trains/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Find Routes/i }));
+
+    expect(await screen.findByText(/Planned Routes: HWH → DLI \(3\)/i)).toBeInTheDocument();
+
+    // Per-transfer worst-case journey risk categories: ORANGE for 2-leg, RED (worst of GREEN/RED) for 3-leg, Direct for 0-transfer
+    expect(await screen.findByText(/Journey Risk: ORANGE/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Journey Risk: RED/i)).toBeInTheDocument();
+    expect(screen.getByText(/Direct \(no transfer risk\)/i)).toBeInTheDocument();
+
+    // Null probability fallback uses schedule slack and displays confidence
+    expect(screen.getByText(/-5 min \/ -35 min/i)).toBeInTheDocument();
+    expect(screen.getByText(/Based on 22 past runs\./i)).toBeInTheDocument();
+
+    // Only eligible 2-leg candidate exposes Monitor button; 3-leg and 0-transfer stay blocked
+    const monitorButtons = screen.getAllByRole("button", { name: /Monitor This Two-Leg Trip/i });
+    expect(monitorButtons).toHaveLength(1);
+    expect(screen.getAllByText(/Not eligible for 2-leg monitoring/i)).toHaveLength(2);
+
+    fireEvent.click(monitorButtons[0]);
+    expect(await screen.findByText(/Trip ID: trip-demo1/i)).toBeInTheDocument();
+    expect(createdTripPosts).toHaveLength(1);
+    expect(createdTripPosts[0].train_a).toBe("13009");
+    expect(createdTripPosts[0].train_b).toBe("14205");
+  });
 });

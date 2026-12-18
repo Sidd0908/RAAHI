@@ -241,6 +241,58 @@ button:disabled {
   min-width: 220px;
 }
 
+.mode-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.modeb-results {
+  margin-top: 16px;
+}
+
+.candidate-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.candidate-card {
+  border-left: 4px solid #1d4ed8;
+}
+
+.candidate-legs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.candidate-leg-row {
+  font-size: 0.9rem;
+}
+
+.candidate-transfers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.candidate-xfer-box {
+  background: #ffffff;
+  border: 1px solid #d9e2ec;
+  border-radius: 6px;
+  padding: 10px;
+}
+
+.candidate-actions {
+  margin-top: 4px;
+}
+
 .banner {
   padding: 10px 12px;
   border-radius: 6px;

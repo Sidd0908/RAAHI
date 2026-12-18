@@ -10,6 +10,7 @@ import {
 import { AlertHistoryPanel } from "./components/AlertHistoryPanel";
 import { JourneyDashboard } from "./components/JourneyDashboard";
 import { JourneyForm } from "./components/JourneyForm";
+import { ModeBPlanner } from "./components/ModeBPlanner";
 import { SimulatorPanel } from "./components/SimulatorPanel";
 import { WhatIfRiskSlider } from "./components/WhatIfRiskSlider";
 import type {
@@ -39,6 +40,7 @@ export const App: React.FC = () => {
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
+  const [plannerMode, setPlannerMode] = useState<"mode_a" | "mode_b">("mode_a");
   const activeTripGenRef = useRef(0);
 
   useEffect(() => {
@@ -253,11 +255,41 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <JourneyForm
-          loading={submitting}
-          timetableAvailable={healthLoading ? true : timetableAvailable}
-          onSubmit={handleCreateTrip}
-        />
+        <div className="mode-tabs" role="tablist" aria-label="Journey Planning Mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={plannerMode === "mode_a"}
+            className={plannerMode === "mode_a" ? "btn-primary" : "btn-secondary"}
+            onClick={() => setPlannerMode("mode_a")}
+          >
+            Mode A: Manual Two-Leg
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={plannerMode === "mode_b"}
+            className={plannerMode === "mode_b" ? "btn-primary" : "btn-secondary"}
+            onClick={() => setPlannerMode("mode_b")}
+          >
+            Mode B: Find Trains
+          </button>
+        </div>
+
+        {plannerMode === "mode_a" ? (
+          <JourneyForm
+            loading={submitting}
+            timetableAvailable={healthLoading ? true : timetableAvailable}
+            onSubmit={handleCreateTrip}
+          />
+        ) : (
+          <ModeBPlanner
+            timetableAvailable={healthLoading ? true : timetableAvailable}
+            isOffline={isOffline}
+            submittingTrip={submitting}
+            onSelectTwoLegCandidate={handleCreateTrip}
+          />
+        )}
 
         {submitting && (
           <section className="card" aria-busy="true">

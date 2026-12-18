@@ -1,19 +1,11 @@
 import React from "react";
 import type { TripResponse } from "../types";
+import { formatIst } from "../utils/format";
 
 interface JourneyDashboardProps {
   trip: TripResponse;
   refreshing?: boolean;
   onRefresh?: () => Promise<void>;
-}
-
-function formatIst(iso: string | null): string {
-  if (!iso) return "Unavailable";
-  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(iso);
-  if (match) {
-    return `${match[1]} ${match[2]} IST`;
-  }
-  return iso;
 }
 
 export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
