@@ -1,4 +1,4 @@
-"""Tunable product settings for transfer risk (and, later, the alert policy).
+"""Tunable product settings for transfer risk and the alert policy.
 
 Every value here is a starting assumption from the Fog Mode roadmap v3 (sections 2 and 3),
 not a finding from the data. Tune them with the simulator and the backtest, and record
@@ -61,3 +61,16 @@ class RiskConfig:
 
 
 DEFAULT_RISK_CONFIG = RiskConfig()
+
+
+@dataclass(frozen=True)
+class AlertConfig:
+    """When to send (roadmap 2.4). Starting values, to tune with the simulator and backtest."""
+    cooldown_min: float = 10            # no second message within this window unless the level rose
+    lead_time_min: float = 15           # decision deadline closer than this: send now, say time left
+    silent_notice_window_min: float = 90  # silent feed and transfer within this: one notice
+    all_clear_greens: int = 2           # consecutive GREEN evaluations before the all-clear
+    history_limit: int = 50             # rows returned by the alert history endpoint
+
+
+DEFAULT_ALERT_CONFIG = AlertConfig()
