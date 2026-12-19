@@ -115,6 +115,7 @@ The evaluator reads what the API and the simulator write, so the stored formats 
 |---|---|---|
 | `GET /api/trips/{id}/alerts` | Person 1 | **Draft, implemented** in the `evaluate-trips` Lambda (`backend/handlers/evaluate_trips.py`, HTTP API route `/api/trips/{trip_id}/alerts`). Response `{trip_id, count, alerts: [...]}`, newest first, at most 50. Each alert has the `FogAlerts` fields above with `next_services` as a list. Unknown trip: `count` 0, not an error. Person 2's API can proxy it or the UI can call it directly (CORS `*`). |
 | `POST /api/risk` | Person 1 | **Draft for Person 2, implemented** in the `evaluate-trips` Lambda (`backend/raahi/intelligence/risk_api.py`, HTTP API route `/api/risk`). Stateless what-if risk for the slider: the same `assess_transfer` as the evaluator; reads and writes no table. Request and response below. CORS `*` with a preflight answered by API Gateway (header `content-type` allowed). |
+| `POST /api/assistant` | Person 1 | **Draft for Person 2, implemented** in the `evaluate-trips` Lambda (`backend/raahi/intelligence/assistant.py`, HTTP API route `/api/assistant`). Ask RAAHI: answers a question about the given trip (any trip, its own stored data) or the app, from verified data only (rule-based; no language model). Supports follow-ups via `context.last_intent`. Reads only. Chat widget: `apps/web/src/components/AskRaahi.tsx`. Contract, supported questions and safety rules: `docs/ASSISTANT.md`. |
 | Others | Person 2 | to be defined |
 
 ### `POST /api/risk` (draft)
