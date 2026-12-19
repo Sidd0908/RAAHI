@@ -109,6 +109,13 @@ export const AskRaahi: React.FC<AskRaahiProps> = ({ tripId, isOffline = false, b
     setSuggestions(tripId ? START_WITH_TRIP : START_NO_TRIP);
   }, [tripId]);
 
+  // The sidebar's "Ask RAAHI" item and the Ask page's "Open the chat" button dispatch this event.
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener("raahi:open-assistant", onOpen);
+    return () => window.removeEventListener("raahi:open-assistant", onOpen);
+  }, []);
+
   useEffect(() => {
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;

@@ -83,14 +83,14 @@ export const AlertHistoryPanel: React.FC<AlertHistoryPanelProps> = ({
       )}
 
       {effectiveAlerts.length > 0 ? (
-        <ul className="services-list">
+        <ul className="services-list timeline">
           {effectiveAlerts.map((a, idx) => {
             const simPrefix = formatAlertPrefix(a);
             const heading = a.subject
               ? `${simPrefix}${a.subject}`
               : `${simPrefix}${a.level}${a.kind ? ` (${a.kind})` : ""}`;
             return (
-              <li key={`${a.sent_at}-${a.dedupe_key ?? idx}`}>
+              <li key={`${a.sent_at}-${a.dedupe_key ?? idx}`} className={`tl-item tl-${String(a.level).toLowerCase()}`}>
                 <div>
                   <strong>{heading}</strong>
                   {a.delivery_status && (
