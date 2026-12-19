@@ -192,6 +192,25 @@ def risk_api_response(event: dict, now: datetime) -> dict:
     return {"statusCode": status, "headers": _JSON_HEADERS, "body": json.dumps(payload, default=str)}
 
 
+def assistant_api_response(event: dict, now: datetime) -> dict:
+    """POST /api/assistant: Ask RAAHI, answers only from the trip's stored data (docs/ASSISTANT.md)."""
+    import base64
+    from raahi.intelligence.assistant import assistant_response
+    raw = event.get("body") or ""
+    try:
+        if event.get("isBase64Encoded"):
+            raw = base64.b64decode(raw).decode("utf-8")
+        body = json.loads(raw) if raw else None
+    except (ValueError, UnicodeDecodeError):
+        return {"statusCode": 400, "headers": _JSON_HEADERS,
+                "body": json.dumps({"error": "INVALID_JSON", "message": "body must be JSON"})}
+    status, payload = assistant_response(body, _store(), _distributions(), now)
+    # The question itself is not logged (it may contain personal details); only what was answered.
+    logger.info(json.dumps({"event": "assistant_api", "status": status, "error": payload.get("error"),
+                            "intent": payload.get("intent"), "trip": bool(payload.get("trip_id"))}))
+    return {"statusCode": status, "headers": _JSON_HEADERS, "body": json.dumps(payload, default=str, ensure_ascii=False)}
+
+
 def _load_artifacts():
     from raahi.intelligence.evaluator import load_distributions_from_s3
     bucket = os.environ.get("ARTIFACTS_BUCKET")
@@ -235,6 +254,8 @@ def handler(event, context=None):
     http = event.get("requestContext", {}).get("http")
     if http and http.get("method") == "POST" and http.get("path", "").rstrip("/").endswith("/api/risk"):
         return risk_api_response(event, now)
+    if http and http.get("method") == "POST" and http.get("path", "").rstrip("/").endswith("/api/assistant"):
+        return assistant_api_response(event, now)
     if http and (event.get("pathParameters") or {}).get("trip_id"):   # GET /api/trips/{trip_id}/alerts
         return alert_history_response(event["pathParameters"]["trip_id"])
     if http:                                                  # API Gateway HTTP API (payload v2)
