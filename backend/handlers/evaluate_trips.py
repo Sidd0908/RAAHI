@@ -117,6 +117,16 @@ def _publisher():
     return publish
 
 
+def _email_ok():
+    """ALERT_EMAIL_ALLOWLIST (comma separated, normally the stack's AlertEmail): only trips whose
+    email is on it are emailed; other trips' alerts stay in the app's alert history. Unset: no limit."""
+    raw = os.environ.get("ALERT_EMAIL_ALLOWLIST", "")
+    allowed = {e.strip().lower() for e in raw.split(",") if e.strip()}
+    if not allowed:
+        return None
+    return lambda trip: bool(trip.email) and trip.email.strip().lower() in allowed
+
+
 _live_fetcher_cache: dict = {}
 
 
@@ -236,8 +246,9 @@ def run_evaluation(now: datetime, trip_id: str | None, trigger: str) -> dict:
     store = _store()
     live = run_live_feed(now, store) if trigger != "disruption_injected" else None
     publish = _publisher()
-    summary = (evaluate_one(store, trip_id, dist, now, publish) if trip_id
-               else evaluate_trips(store, dist, now, publish=publish))
+    email_ok = _email_ok()
+    summary = (evaluate_one(store, trip_id, dist, now, publish, email_ok=email_ok) if trip_id
+               else evaluate_trips(store, dist, now, publish=publish, email_ok=email_ok))
     out = summary.to_dict()
     out.update({"trigger": trigger, "artifacts_loaded": dist is not None})
     if live is not None:

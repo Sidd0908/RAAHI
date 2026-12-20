@@ -35,6 +35,10 @@ Globals:
       AllowMethods: [GET, POST, OPTIONS]
       AllowHeaders: [content-type]
       MaxAge: 600
+    # Public site: API Gateway refuses bursts beyond this (HTTP 429) before any Lambda runs.
+    DefaultRouteSettings:
+      ThrottlingBurstLimit: 40
+      ThrottlingRateLimit: 20
   Function:
     Runtime: python3.12
     Architectures: [arm64]
@@ -127,6 +131,9 @@ Resources:
           ARTIFACTS_BUCKET: !Ref ArtifactsBucket
           ARTIFACTS_PREFIX: !Ref ArtifactsPrefix
           RAILRADAR_KEY_PARAM: !Sub /raahi/${Stage}/railradar-key,/raahi/${Stage}/railradar-api-key
+          # Only trips with this email get alert emails; other trips' alerts stay in the app's history.
+          # Stops visitors of the public site from filling the owner's inbox (evaluator.email_ok).
+          ALERT_EMAIL_ALLOWLIST: !Ref AlertEmail
       # Least privilege: only the calls the code makes (backend/raahi/intelligence/trip_store.py,
       # evaluator.py, live_feed.py and handlers/evaluate_trips.py). No Scan, BatchWrite or table admin;
       # no DeleteItem except the hello-world rollback on FogAlerts.
@@ -191,6 +198,71 @@ Resources:
             Path: /api/assistant
             Method: POST
 
+  WebApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub raahi-${Stage}-web-api
+      CodeUri: ../backend/
+      Handler: handlers.api.handler
+      Description: The web app's API (Person 2's raahi.api) for the public site; trips stored in DynamoDB.
+      # 1769 MB = one full vCPU: the cold-start load (timetable + delay history) is CPU bound.
+      MemorySize: 1769
+      Timeout: 60
+      Environment:
+        Variables:
+          RAAHI_STORAGE: dynamodb
+          ARTIFACTS_BUCKET: !Ref ArtifactsBucket
+          ARTIFACTS_PREFIX: !Ref ArtifactsPrefix
+          TIMETABLE_PREFIX: timetable/
+          RAAHI_EVENT_BUS_NAME: default
+          MAX_ACTIVE_TRIPS: "30"   # public-site cap; the 31st trip gets 429 until some expire
+          TRIP_TTL_HOURS: "24"     # every web trip is deleted by DynamoDB TTL a day after creation
+      # Least privilege: the calls raahi.api.storage (via TripStore) and handlers/api.py make.
+      # No Scan, no DeleteItem, no SNS: this function never sends email.
+      Policies:
+        - Statement:
+            - Sid: TripsCreateReadUpdate      # new trip, one trip, ACTIVE trips, sim clock and ttl
+              Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:GetItem, dynamodb:Query, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt FogTripsTable.Arn
+                - !Sub "${FogTripsTable.Arn}/index/status-index"
+            - Sid: SimulatedStatusEvents      # simulator writes simulated reports, trip view reads them
+              Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:Query]
+              Resource: !GetAtt FogStatusEventsTable.Arn
+            - Sid: AlertHistoryRead
+              Effect: Allow
+              Action: dynamodb:Query
+              Resource: !GetAtt FogAlertsTable.Arn
+            - Sid: ArtifactsAndTimetableReadOnly
+              Effect: Allow
+              Action: s3:GetObject
+              Resource:
+                - !Sub "${ArtifactsBucket.Arn}/${ArtifactsPrefix}*"
+                - !Sub "${ArtifactsBucket.Arn}/timetable/*"
+            - Sid: DisruptionInjectedEvent    # the simulator asks the evaluator to re-check a trip now
+              Effect: Allow
+              Action: events:PutEvents
+              Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/default"
+      Events:
+        WarmUp:                 # keeps one container loaded so visitors don't wait for the cold start
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+        WebApi:
+          Type: HttpApi
+          Properties:
+            # Everything under /api not claimed by a more specific route above (risk, assistant, alerts).
+            Path: /api/{proxy+}
+            Method: ANY
+
+  WebApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/raahi-${Stage}-web-api
+      RetentionInDays: 14
+
   EvaluateTripsLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -205,6 +277,9 @@ Outputs:
     Value: !Ref FogAlertTopic
   FunctionName:
     Value: !Ref EvaluateTripsFunction
+  ApiBaseUrl:
+    Description: Base URL for the web app (VITE_API_BASE_URL).
+    Value: !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
   AlertsTable:
     Value: !Ref FogAlertsTable
   TripsTable:
