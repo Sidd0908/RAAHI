@@ -44,6 +44,25 @@ describe("app views", () => {
     expect(onChristmas).toHaveBeenCalledWith(true);
   });
 
+  it("Settings shows theme previews and only real motion switches", () => {
+    const onChristmas = vi.fn();
+    const onMotion = vi.fn();
+    render(
+      <SettingsView
+        trip={null}
+        christmas={false}
+        onChristmas={onChristmas}
+        motion={{ train: true, snow: false, reduce: false }}
+        onMotion={onMotion}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Christmas: Midnight Express/i }));
+    expect(onChristmas).toHaveBeenCalledWith(true);
+    expect(screen.getByRole("switch", { name: /Snowfall/i })).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByRole("switch", { name: /Reduced motion/i }));
+    expect(onMotion).toHaveBeenCalledWith("reduce", true);
+  });
+
   it("hhmm extracts the clock time from an ISO string", () => {
     expect(hhmm("2026-12-20T01:15:00+05:30")).toBe("01:15");
     expect(hhmm(null)).toBe("--:--");
