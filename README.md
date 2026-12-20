@@ -1,4 +1,4 @@
-# RAAHI · Fog Mode
+# RAAHI 
 
 **Know early if you'll miss your connecting train, and what to do about it.**
 
