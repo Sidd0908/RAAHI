@@ -83,7 +83,7 @@ export const SimulatorPanel: React.FC<SimulatorPanelProps> = ({
     trip.simulator.tick_count > 0 ? trip.evaluated_at : getSyntheticIso(simClockOffsetMin);
 
   return (
-    <section className="card" aria-label="Disruption Simulator">
+    <section className="card sim-zone" aria-label="Disruption Simulator">
       <div className="card-header">
         <div>
           <h2>Patchy-Feed Disruption Simulator</h2>

@@ -235,7 +235,7 @@ export const WhatIfRiskSlider: React.FC<WhatIfRiskSliderProps> = ({
       : trip.risk_assessment;
 
   return (
-    <section className="card" aria-label="What-If Delay Risk Slider">
+    <section className="card sim-zone whatif-zone" aria-label="What-If Delay Risk Slider">
       <div className="card-header">
         <div>
           <h2>What-If Delay Explorer</h2>

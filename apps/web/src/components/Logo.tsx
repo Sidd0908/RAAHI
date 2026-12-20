@@ -1,24 +1,17 @@
 import React from "react";
 
-/** RAAHI route-badge mark: teal circle, curved route, two coral stops. Colours follow the theme. */
+/** RAAHI mark: gold ring, a rising route and a dashed track. Shown on the always-dark sidebar. */
 export const LogoMark: React.FC<{ size?: number }> = ({ size = 36 }) => (
   <svg
     className="logo-svg"
     width={size}
     height={size}
-    viewBox="0 0 64 64"
+    viewBox="0 0 36 36"
     aria-hidden="true"
     focusable="false"
   >
-    <circle cx="32" cy="32" r="30" fill="var(--teal-badge, #1f8a80)" />
-    <path
-      d="M42 18C26 14 20 28 32 32S38 50 22 46"
-      fill="none"
-      stroke="#fff"
-      strokeWidth="5"
-      strokeLinecap="round"
-    />
-    <circle cx="43" cy="18" r="5.5" fill="#f0654f" />
-    <circle cx="21" cy="46" r="5.5" fill="#f0654f" />
+    <circle cx="18" cy="18" r="16" fill="#103C2E" stroke="#D5A64B" strokeWidth="2" />
+    <path d="M8 24l7-12 4 7 3-4 6 9z" fill="#D5A64B" />
+    <path d="M6 28h24" stroke="#fff" strokeWidth="2" strokeDasharray="3 3" />
   </svg>
 );

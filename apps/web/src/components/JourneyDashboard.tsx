@@ -1,6 +1,8 @@
 import React from "react";
 import type { TripResponse } from "../types";
 import { formatIst } from "../utils/format";
+import { RiskDial } from "./RiskDial";
+import { RouteLine } from "./RouteLine";
 
 interface JourneyDashboardProps {
   trip: TripResponse;
@@ -69,6 +71,11 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
           <strong>Timetable Warning:</strong> {trip.timetable_warnings.join(" ")}
         </div>
       )}
+
+      <div className="subcard route-card">
+        <h3>Journey timeline</h3>
+        <RouteLine trip={trip} />
+      </div>
 
       <div className="grid-2">
         <div className="subcard sub-leg1">
@@ -175,12 +182,19 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
                   </p>
                 </>
               )}
+              {riskAssessment.p_miss_pess !== null && (
+                <RiskDial
+                  probability={riskAssessment.p_miss_pess}
+                  label={riskAssessment.risk_label}
+                  caption="Bad-day miss chance"
+                />
+              )}
               {riskAssessment.p_miss_typ !== null && riskAssessment.p_miss_pess !== null && (
                 <div className="meters" aria-hidden="true">
                   <div className="meter-tile">
                     <div className="k">Most likely</div>
                     <div className="meter-num">{Math.round(riskAssessment.p_miss_typ * 100)}%</div>
-                    <div className="meter"><i style={{ width: `${Math.max(1.5, riskAssessment.p_miss_typ * 100)}%`, background: "var(--teal)" }} /></div>
+                    <div className="meter"><i style={{ width: `${Math.max(1.5, riskAssessment.p_miss_typ * 100)}%`, background: "var(--teal2)" }} /></div>
                     <small>normal platform change</small>
                   </div>
                   <div className="meter-tile">

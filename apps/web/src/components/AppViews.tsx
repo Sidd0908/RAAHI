@@ -2,6 +2,8 @@ import { LogoMark } from "./Logo";
 import React from "react";
 import type { AlertRecord, RiskLabel, TripResponse } from "../types";
 import { formatIst } from "../utils/format";
+import type { MotionSettings } from "../utils/motion";
+import { SignRoute } from "./Signs";
 
 export type ViewId = "home" | "add" | "trip" | "alerts" | "backups" | "how" | "settings";
 
@@ -95,7 +97,10 @@ export const Sidebar: React.FC<{
   <aside className="side">
     <div className="logo">
       <LogoMark size={38} />
-      <span className="logo-name">RAAHI{christmas ? " 🎄" : ""}</span>
+      <div>
+        <span className="logo-name">RAAHI{christmas ? " 🎄" : ""}</span>
+        <small className="logo-sub">JOURNEY INTELLIGENCE</small>
+      </div>
     </div>
     <nav className="side-nav" aria-label="Main">
       {NAV.map((n) => (
@@ -115,7 +120,7 @@ export const Sidebar: React.FC<{
       ))}
     </nav>
     <div className="side-spacer" />
-    <div className="side-note">
+    <div className="side-note sidefoot">
       RAAHI is decision support only; it does not book tickets or confirm seats.
     </div>
   </aside>
@@ -182,11 +187,10 @@ export const HomeView: React.FC<{
     .slice(0, 2);
   return (
     <div>
-      <section className="hero" aria-label="Welcome">
-        <div className="k">Welcome</div>
-        <h2>Never miss the connection.</h2>
-        <p>{trip ? "1 trip is being watched. Live risk, backup trains and a clear decide-by time." : "Live risk, backup trains and a clear decide-by time."}</p>
-      </section>
+      <p className="lede" aria-label="Welcome">
+        Never miss the connection.{" "}
+        {trip ? "1 trip is being watched. Live risk, backup trains and a clear decide-by time." : "Live risk, backup trains and a clear decide-by time."}
+      </p>
       <div className="page-head">
         <h1 className="h-sm">My trips</h1>
         <span className="topbar-spacer" />
@@ -196,24 +200,60 @@ export const HomeView: React.FC<{
       </div>
       <div className="main-stack">
         {trip && h ? (
-          <button type="button" className="trip-card" onClick={() => onGo("trip")}>
-            <span className={`status-dot dot-${level} sm`}>{LEVEL_LABEL[h.level]}</span>
-            <span className="trip-card-body">
-              <span className="trip-card-route">
-                {trip.itinerary.leg_a.origin_name} → {trip.itinerary.transfer.station_name} →{" "}
-                {trip.itinerary.leg_b.destination_name}
-              </span>
-              <span className="trip-card-meta">
-                {dayLabel(trip.itinerary.travel_date)} · {trip.itinerary.leg_a.train_number} then{" "}
-                {trip.itinerary.leg_b.train_number} · change at {trip.itinerary.transfer.station_name}
-              </span>
-              <span className={`trip-card-line c-${level}`}>{h.headline}</span>
-            </span>
-            <span className="trip-card-decide">
-              <span className="k">Decide by</span>
-              <span className="decide-mid">{trip.decision_deadline ? hhmm(trip.decision_deadline) : "--:--"}</span>
-            </span>
-          </button>
+          <article
+            className="card pass"
+            role="button"
+            tabIndex={0}
+            aria-label={`Open trip ${trip.itinerary.leg_a.origin_name} to ${trip.itinerary.leg_b.destination_name}`}
+            onClick={() => onGo("trip")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onGo("trip");
+              }
+            }}
+          >
+            <i className="ribbon" aria-hidden="true" />
+            <div className="l">
+              <div className="eyebrow">Pass · 2 legs · {dayLabel(trip.itinerary.travel_date)}</div>
+              <SignRoute
+                from={{ code: trip.itinerary.leg_a.origin_station, name: trip.itinerary.leg_a.origin_name }}
+                via={{ code: trip.itinerary.transfer.station_code, name: trip.itinerary.transfer.station_name }}
+                to={{ code: trip.itinerary.leg_b.destination_station, name: trip.itinerary.leg_b.destination_name }}
+                progress={trip.latest_status ? 1 : 0}
+                delayed={h.level === "ORANGE" || h.level === "RED"}
+              />
+              <div className="meta">
+                <span>
+                  Leg 1<b>{trip.itinerary.leg_a.train_number} · {hhmm(trip.itinerary.leg_a.scheduled_departure)}→{hhmm(trip.itinerary.leg_a.scheduled_arrival)}</b>
+                </span>
+                <span>
+                  Leg 2<b>{trip.itinerary.leg_b.train_number} · {hhmm(trip.itinerary.leg_b.scheduled_departure)}→{hhmm(trip.itinerary.leg_b.scheduled_arrival)}</b>
+                </span>
+                <span>
+                  Buffer<b>{trip.itinerary.transfer.transfer_duration_min} min</b>
+                </span>
+                <span>
+                  Decide by<b>{trip.decision_deadline ? hhmm(trip.decision_deadline) : "--:--"}</b>
+                </span>
+              </div>
+              <div className="upd">
+                <span className={`tag ${trip.latest_status?.source === "live" ? "live" : trip.latest_status ? "sim" : "na"}`}>
+                  {trip.latest_status?.source === "live" ? "LIVE" : trip.latest_status ? "SIMULATED" : "UNAVAILABLE"}
+                </span>{" "}
+                <span className={`trip-card-line c-${level}`}>{h.headline}</span>
+              </div>
+            </div>
+            <div className="r">
+              <span className={`status-dot dot-${level} sm`}>{LEVEL_LABEL[h.level]}</span>
+              {trip.risk_status === "available" && trip.risk_assessment?.p_miss_pess != null && (
+                <>
+                  <div className="mono big-pct">{Math.round(trip.risk_assessment.p_miss_pess * 100)}%</div>
+                  <div className="eyebrow">bad-day miss risk</div>
+                </>
+              )}
+            </div>
+          </article>
         ) : (
           <section className="card empty-state">
             <h2>No trips yet</h2>
@@ -319,30 +359,38 @@ export const BackupsView: React.FC<{ trip: TripResponse | null; onGoAdd: () => v
               <p className="muted">{trip.next_services_message}</p>
             </section>
           ) : (
-            trip.next_services.map((svc, i) => (
-              <section key={`${svc.train_number}-${svc.departure}`} className="card backup-card">
-                <span className={`tag-lv ${i === 0 ? "t-GREEN" : "t-NEUTRAL"}`}>{i === 0 ? "Best backup" : "Next after that"}</span>
-                <div className="backup-row">
-                  <div className="backup-big">{hhmm(svc.departure)}</div>
-                  <div className="backup-info">
-                    <div>
-                      <span className="tno">{svc.train_number}</span>
-                      <b className="backup-route">
-                        {svc.departure_station} → {svc.arrival_station_name || svc.arrival_station}
-                      </b>
-                    </div>
-                    <div className="muted">
-                      {svc.train_name} · arrives {hhmm(svc.arrival)} · {svc.wait_min} min wait
+            <section className="card" aria-label="Departure board">
+              <h3 className="card-title">Departure board</h3>
+              <p className="muted sub">Next trains from {st} toward {trip.itinerary.leg_b.destination_name}.</p>
+              <div className="dboard" role="table" aria-label="Backup trains">
+                <div className="h" role="row">
+                  <span role="columnheader">TRAIN</span>
+                  <span role="columnheader">NAME</span>
+                  <span role="columnheader">DEP</span>
+                  <span role="columnheader">ARR</span>
+                  <span role="columnheader">WAIT</span>
+                </div>
+                {trip.next_services.map((svc, i) => (
+                  <React.Fragment key={`${svc.train_number}-${svc.departure}`}>
+                    <div className="rw" role="row">
+                      <span role="cell">{svc.train_number}</span>
+                      <span role="cell" className="nm">
+                        {svc.train_name}{" "}
+                        <span className={i === 0 ? "rec" : "rec rec-dim"}>{i === 0 ? "Best backup" : "Next after that"}</span>
+                      </span>
+                      <span role="cell">{hhmm(svc.departure)}</span>
+                      <span role="cell">{hhmm(svc.arrival)}</span>
+                      <span role="cell">{svc.wait_min} min wait</span>
                     </div>
                     {svc.same_times_as && svc.same_times_as.length > 0 && (
-                      <div className="note">
+                      <div className="note board-note">
                         Same times as {svc.same_times_as.join(", ")}, on a different running day. Check which runs on your date.
                       </div>
                     )}
-                  </div>
-                </div>
-              </section>
-            ))
+                  </React.Fragment>
+                ))}
+              </div>
+            </section>
           )}
         </div>
         <section className="card">
@@ -406,7 +454,9 @@ export const SettingsView: React.FC<{
   trip: TripResponse | null;
   christmas: boolean;
   onChristmas: (v: boolean) => void;
-}> = ({ trip, christmas, onChristmas }) => {
+  motion?: MotionSettings;
+  onMotion?: (key: keyof MotionSettings, value: boolean) => void;
+}> = ({ trip, christmas, onChristmas, motion, onMotion }) => {
   const src = trip?.latest_status?.source;
   const srcText =
     src === "simulated"
@@ -455,7 +505,26 @@ export const SettingsView: React.FC<{
           </section>
           <section className="card">
             <h3 className="card-title">Look</h3>
-            <div className="set-row first">
+            <p className="muted sub">Changes the whole app at once. Remembered in this browser.</p>
+            <div className="themes" role="group" aria-label="Theme previews">
+              <button type="button" className={`tp${christmas ? "" : " on"}`} aria-pressed={!christmas} onClick={() => onChristmas(false)}>
+                <div className="tp-sw" aria-hidden="true">
+                  <div style={{ background: "#103C2E" }} />
+                  <div style={{ background: "#F3EBDD" }}><i style={{ background: "#174D3A", display: "block" }} /></div>
+                </div>
+                <b>Heritage Express</b>
+                <div className="hint">Ivory, railway green, brass</div>
+              </button>
+              <button type="button" className={`tp${christmas ? " on" : ""}`} aria-pressed={christmas} onClick={() => onChristmas(true)}>
+                <div className="tp-sw" aria-hidden="true">
+                  <div style={{ background: "#142522" }} />
+                  <div style={{ background: "#101B19" }}><i style={{ background: "#E8BD68", display: "block" }} /></div>
+                </div>
+                <b>Christmas: Midnight Express</b>
+                <div className="hint">Forest, gold, winter night</div>
+              </button>
+            </div>
+            <div className="set-row">
               <div><b>Christmas theme</b><div className="muted">Festive colours. Remembered in this browser.</div></div>
               <button
                 type="button"
@@ -467,6 +536,31 @@ export const SettingsView: React.FC<{
               />
             </div>
           </section>
+          {motion && onMotion && (
+            <section className="card" aria-label="Motion">
+              <h3 className="card-title">Motion</h3>
+              <p className="muted sub">Only effects that exist in the app. Reduced motion is also honoured automatically from your device settings.</p>
+              {(
+                [
+                  ["train", "Moving train on the timeline"],
+                  ["snow", "Snowfall (Christmas theme)"],
+                  ["reduce", "Reduced motion"],
+                ] as const
+              ).map(([key, label], i) => (
+                <div key={key} className={`set-row${i === 0 ? " first" : ""}`}>
+                  <div><b>{label}</b></div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={motion[key]}
+                    aria-label={label}
+                    className={`switch${motion[key] ? " on" : ""}`}
+                    onClick={() => onMotion(key, !motion[key])}
+                  />
+                </div>
+              ))}
+            </section>
+          )}
         </div>
       </div>
     </div>

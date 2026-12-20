@@ -9,6 +9,8 @@ import {
   simulateTrip,
 } from "./api";
 import { AskRaahi } from "./components/AskRaahi";
+import { Skyline, Snow } from "./components/Decor";
+import { loadMotion, saveMotion, type MotionSettings } from "./utils/motion";
 import { AlertHistoryPanel } from "./components/AlertHistoryPanel";
 import { JourneyDashboard } from "./components/JourneyDashboard";
 import { JourneyForm } from "./components/JourneyForm";
@@ -63,18 +65,26 @@ export const App: React.FC = () => {
       return false;
     }
   });
+  const [motion, setMotion] = useState<MotionSettings>(loadMotion);
   const [view, setView] = useState<ViewId>("home");
   const [alertFilter, setAlertFilter] = useState<"all" | "risk" | "clear" | "stopped">("all");
 
   useEffect(() => {
-    document.body.classList.toggle("xmas", christmas);
+    document.documentElement.dataset.theme = christmas ? "christmas" : "everyday";
     try {
       window.localStorage.setItem("raahi.christmas", christmas ? "1" : "0");
     } catch {
       /* private mode: ignore */
     }
-    return () => document.body.classList.remove("xmas");
   }, [christmas]);
+
+  useEffect(() => {
+    saveMotion(motion);
+    const b = document.body.classList;
+    b.toggle("no-train", !motion.train);
+    b.toggle("no-snow", !motion.snow);
+    b.toggle("reduce", motion.reduce);
+  }, [motion]);
 
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
@@ -247,6 +257,10 @@ export const App: React.FC = () => {
   const show = (v: ViewId) => (view === v ? "view on" : "view");
   const statusPill = (
     <div className="status-pill">
+      <span
+        className={`dot${healthLoading ? " off" : health ? (health.timetable.available ? "" : " bad") : " bad"}`}
+        aria-hidden="true"
+      />
       {healthLoading ? (
         <span>Checking backend...</span>
       ) : health ? (
@@ -261,7 +275,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app">
-      <div className="garland" aria-hidden="true" />
+      {christmas && <Snow />}
       <Sidebar
         view={view}
         alertCount={allAlerts.length}
@@ -274,8 +288,21 @@ export const App: React.FC = () => {
         <div className="mobtop">
           <LogoMark size={30} />
           <span className="logo-name">RAAHI</span>
+          <span className="topbar-spacer" />
+          <button
+            type="button"
+            className="chip"
+            aria-label="Switch theme"
+            onClick={() => setChristmas(!christmas)}
+          >
+            {christmas ? "Midnight Express" : "Heritage Express"}
+          </button>
         </div>
-        <div className="top-status">{statusPill}</div>
+        <div className="top-status">
+          <span className="chip chip-theme">{christmas ? "MIDNIGHT EXPRESS \u00B7 CHRISTMAS" : "HERITAGE EXPRESS \u00B7 EVERYDAY"}</span>
+          {statusPill}
+        </div>
+        {christmas && <Skyline />}
 
         {isOffline && (
           <div role="status" className="banner banner-warn">
@@ -471,7 +498,13 @@ export const App: React.FC = () => {
 
         {view === "backups" && <BackupsView trip={trip} onGoAdd={() => setView("add")} />}
         {view === "how" && <HowView />}
-        {view === "settings" && <SettingsView trip={trip} christmas={christmas} onChristmas={setChristmas} />}
+        {view === "settings" && <SettingsView
+            trip={trip}
+            christmas={christmas}
+            onChristmas={setChristmas}
+            motion={motion}
+            onMotion={(k, v) => setMotion((m) => ({ ...m, [k]: v }))}
+          />}
       </main>
       <AskRaahi tripId={trip?.trip_id ?? null} isOffline={isOffline} />
     </div>
