@@ -78,14 +78,14 @@ const Ico: React.FC<{ d: string }> = ({ d }) => (
 );
 
 /* ---------- sidebar ---------- */
-const NAV: { id: ViewId; label: string; icon: string; mobile: boolean }[] = [
-  { id: "home", label: "My trips", icon: "M3 11l9-8 9 8v9a1 1 0 01-1 1H4a1 1 0 01-1-1z", mobile: true },
-  { id: "add", label: "Add trip", icon: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 8v8M8 12h8", mobile: false },
-  { id: "trip", label: "Trip status", icon: "M4 17l6-6 4 4 6-8", mobile: true },
-  { id: "alerts", label: "Alerts", icon: "M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 004 0", mobile: true },
-  { id: "backups", label: "Backups", icon: "M4 8h13l-3-3M20 16H7l3 3", mobile: true },
-  { id: "how", label: "How it works", icon: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v6M12 7.5v.5", mobile: false },
-  { id: "settings", label: "Settings", icon: "M12 15a3 3 0 100-6 3 3 0 000 6zM19 12h2M3 12h2M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4", mobile: true },
+const NAV: { id: ViewId; label: string; icon: string; mobile: boolean; short: string }[] = [
+  { id: "home", label: "My trips", icon: "M3 11l9-8 9 8v9a1 1 0 01-1 1H4a1 1 0 01-1-1z", mobile: true, short: "Trips" },
+  { id: "add", label: "Add trip", icon: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 8v8M8 12h8", mobile: true, short: "Add" },
+  { id: "trip", label: "Trip status", icon: "M4 17l6-6 4 4 6-8", mobile: true, short: "Status" },
+  { id: "alerts", label: "Alerts", icon: "M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 004 0", mobile: true, short: "Alerts" },
+  { id: "backups", label: "Backups", icon: "M4 8h13l-3-3M20 16H7l3 3", mobile: true, short: "Backups" },
+  { id: "how", label: "How it works", icon: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v6M12 7.5v.5", mobile: true, short: "How" },
+  { id: "settings", label: "Settings", icon: "M12 15a3 3 0 100-6 3 3 0 000 6zM19 12h2M3 12h2M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4", mobile: true, short: "Settings" },
 ];
 
 export const Sidebar: React.FC<{
@@ -114,7 +114,8 @@ export const Sidebar: React.FC<{
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d={n.icon} />
           </svg>
-          <span>{n.label}</span>
+          <span className="nav-full">{n.label}</span>
+          <span className="nav-short" aria-hidden="true">{n.short}</span>
           {n.id === "alerts" && alertCount > 0 && <span className="nav-badge">{alertCount}</span>}
         </button>
       ))}

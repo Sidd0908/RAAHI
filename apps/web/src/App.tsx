@@ -311,8 +311,14 @@ export const App: React.FC = () => {
         )}
 
         {!healthLoading && !health && (
-          <div role="status" className="banner banner-error">
-            Backend API disconnected: could not reach the RAAHI server to load timetable readiness.
+          <div role="status" className="banner banner-error banner-retry">
+            <span>
+              Backend API disconnected: could not reach the RAAHI server to load timetable readiness.
+              {apiError && <small className="muted"> ({apiError})</small>}
+            </span>
+            <button type="button" className="btn-secondary" onClick={() => window.location.reload()}>
+              Retry
+            </button>
           </div>
         )}
 
@@ -330,7 +336,7 @@ export const App: React.FC = () => {
             </div>
           )}
 
-        {apiError && (
+        {apiError && (healthLoading || health) && (
           <div role="alert" className="banner banner-error">
             {apiError}
           </div>
@@ -463,6 +469,7 @@ export const App: React.FC = () => {
                   integrationStatus={alertsIntegrationStatus}
                   message={alertsMessage}
                   isOffline={isOffline}
+                  filteredOutCount={allAlerts.length - filteredAlerts.length}
                   onRefreshAlerts={() => loadAlerts(trip.trip_id, activeTripGenRef.current)}
                 />
                 <section className="card">

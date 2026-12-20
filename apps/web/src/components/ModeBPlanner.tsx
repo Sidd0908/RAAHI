@@ -13,6 +13,7 @@ import type {
 } from "../types";
 import { formatDuration, formatIst, riskSeverity, worstRiskLabel } from "../utils/format";
 import { BUFFER_PRESETS } from "./JourneyForm";
+import { todayIst } from "../utils/format";
 
 interface ModeBPlannerProps {
   timetableAvailable: boolean;
@@ -69,7 +70,7 @@ export const ModeBPlanner: React.FC<ModeBPlannerProps> = ({
 }) => {
   const [originStation, setOriginStation] = useState("HWH");
   const [destinationStation, setDestinationStation] = useState("DLI");
-  const [travelDate, setTravelDate] = useState("2026-12-18");
+  const [travelDate, setTravelDate] = useState(() => todayIst());
   const [departureAfter, setDepartureAfter] = useState("");
   const [maxTransfers, setMaxTransfers] = useState<number>(2);
   const [transferType, setTransferType] = useState<TransferType>("different_platform");
@@ -491,6 +492,9 @@ export const ModeBPlanner: React.FC<ModeBPlannerProps> = ({
           >
             {planning ? "Finding Trains..." : "Find Routes"}
           </button>
+          {!timetableAvailable && (
+            <p className="muted" role="note">Unavailable until the timetable is loaded: check the backend, then use Retry above.</p>
+          )}
         </div>
       </form>
 
