@@ -10,6 +10,8 @@ interface AlertHistoryPanelProps {
   integrationStatus?: string | null;
   message?: string | null;
   isOffline?: boolean;
+  /** Set when a view filter hides alerts that exist; swaps the empty-state wording. */
+  filteredOutCount?: number;
   onRefreshAlerts?: () => Promise<void>;
 }
 
@@ -34,6 +36,7 @@ export const AlertHistoryPanel: React.FC<AlertHistoryPanelProps> = ({
   integrationStatus = null,
   message = null,
   isOffline = false,
+  filteredOutCount = 0,
   onRefreshAlerts,
 }) => {
   const effectiveAlerts = sortNewestFirst(alerts ?? trip.alerts ?? []);
@@ -129,9 +132,11 @@ export const AlertHistoryPanel: React.FC<AlertHistoryPanelProps> = ({
         !loading &&
         !error && (
           <p className="muted">
-            {integrationStatus === "unavailable" && message
-              ? message
-              : "No alerts recorded yet for this trip. Alerts appear here once evaluated by Person 1's AWS loop; alerts are never fabricated."}
+            {filteredOutCount > 0
+              ? "No alerts match this filter. Choose All to see every alert."
+              : integrationStatus === "unavailable" && message
+                ? message
+                : "No alerts recorded yet for this trip. Alerts appear here once evaluated by Person 1's AWS loop; alerts are never fabricated."}
           </p>
         )
       )}

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { searchStations } from "../api";
 import type { BufferProfile, CreateTripPayload, StationSearchItem, TransferType } from "../types";
+import { todayIst } from "../utils/format";
 
 export const BUFFER_PRESETS: Record<Exclude<TransferType, "custom">, { label: string; profile: BufferProfile }> = {
   same_platform: {
@@ -33,7 +34,7 @@ export const JourneyForm: React.FC<JourneyFormProps> = ({
   const [transferStation, setTransferStation] = useState("BE");
   const [trainB, setTrainB] = useState("14205");
   const [destinationStation, setDestinationStation] = useState("DLI");
-  const [travelDate, setTravelDate] = useState("2026-12-18");
+  const [travelDate, setTravelDate] = useState(() => todayIst());
   const [email, setEmail] = useState("");
   const [transferType, setTransferType] = useState<TransferType>("different_platform");
   const [allowNextDay, setAllowNextDay] = useState(false);
@@ -304,6 +305,9 @@ export const JourneyForm: React.FC<JourneyFormProps> = ({
           <button type="submit" disabled={loading || !timetableAvailable} className="btn-primary">
             {loading ? "Validating Journey..." : "Validate & Track Journey"}
           </button>
+          {!timetableAvailable && (
+            <p className="muted" role="note">Unavailable until the timetable is loaded: check the backend, then use Retry above.</p>
+          )}
         </div>
       </form>
 

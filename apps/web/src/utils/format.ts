@@ -7,6 +7,11 @@ const RISK_SEVERITY: Record<RiskLabel, number> = {
   RED: 3,
 };
 
+/** Today's calendar date in India (Asia/Kolkata) as YYYY-MM-DD, whatever the browser's time zone. */
+export function todayIst(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
 export function formatIst(iso: string | null): string {
   if (!iso) return "Unavailable";
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(iso);
