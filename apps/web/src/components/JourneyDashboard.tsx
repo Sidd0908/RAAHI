@@ -1,19 +1,13 @@
 import React from "react";
 import type { TripResponse } from "../types";
+import { formatIst } from "../utils/format";
+import { RiskDial } from "./RiskDial";
+import { RouteLine } from "./RouteLine";
 
 interface JourneyDashboardProps {
   trip: TripResponse;
   refreshing?: boolean;
   onRefresh?: () => Promise<void>;
-}
-
-function formatIst(iso: string | null): string {
-  if (!iso) return "Unavailable";
-  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(iso);
-  if (match) {
-    return `${match[1]} ${match[2]} IST`;
-  }
-  return iso;
 }
 
 export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
@@ -39,7 +33,7 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
   const isLive = Boolean(status?.source === "live" && !isSimulated);
 
   return (
-    <section className="card" aria-label="Journey Dashboard">
+    <section className="card dash" aria-label="Journey Dashboard">
       <div className="card-header">
         <div>
           <h2>
@@ -78,8 +72,13 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
         </div>
       )}
 
+      <div className="subcard route-card">
+        <h3>Journey timeline</h3>
+        <RouteLine trip={trip} />
+      </div>
+
       <div className="grid-2">
-        <div className="subcard">
+        <div className="subcard sub-leg1">
           <h3>Leg 1 — Train {leg_a.train_number} ({leg_a.train_name})</h3>
           <p>
             <strong>{leg_a.origin_station}</strong> ({leg_a.origin_name}) →{" "}
@@ -90,7 +89,7 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
           <p>Expected Arrival (with latest delay): {formatIst(trip.expected_arrival)}</p>
         </div>
 
-        <div className="subcard">
+        <div className="subcard sub-leg2">
           <h3>Leg 2 — Train {leg_b.train_number} ({leg_b.train_name})</h3>
           <p>
             <strong>{leg_b.origin_station}</strong> ({leg_b.origin_name}) →{" "}
@@ -106,7 +105,7 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
       </div>
 
       <div className="grid-2">
-        <div className="subcard">
+        <div className="subcard sub-status">
           <h3>Live / Simulated Status &amp; Data Age</h3>
           {status ? (
             <>
@@ -137,7 +136,7 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
           )}
         </div>
 
-        <div className="subcard">
+        <div className="subcard sub-risk">
           <h3>Connection Risk (Person 1 Intelligence)</h3>
           {evalError || trip.risk_status === "error" ? (
             <div className="banner banner-error">
@@ -183,6 +182,29 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
                   </p>
                 </>
               )}
+              {riskAssessment.p_miss_pess !== null && (
+                <RiskDial
+                  probability={riskAssessment.p_miss_pess}
+                  label={riskAssessment.risk_label}
+                  caption="Bad-day miss chance"
+                />
+              )}
+              {riskAssessment.p_miss_typ !== null && riskAssessment.p_miss_pess !== null && (
+                <div className="meters" aria-hidden="true">
+                  <div className="meter-tile">
+                    <div className="k">Most likely</div>
+                    <div className="meter-num">{Math.round(riskAssessment.p_miss_typ * 100)}%</div>
+                    <div className="meter"><i style={{ width: `${Math.max(1.5, riskAssessment.p_miss_typ * 100)}%`, background: "var(--teal2)" }} /></div>
+                    <small>normal platform change</small>
+                  </div>
+                  <div className="meter-tile">
+                    <div className="k">If things go badly</div>
+                    <div className={`meter-num c-${riskAssessment.risk_label.toLowerCase()}`}>{Math.round(riskAssessment.p_miss_pess * 100)}%</div>
+                    <div className="meter"><i className={`bg-${riskAssessment.risk_label.toLowerCase()}`} style={{ width: `${Math.max(1.5, riskAssessment.p_miss_pess * 100)}%` }} /></div>
+                    <small>slow change, older data</small>
+                  </div>
+                </div>
+              )}
               <ul className="reasons-list">
                 {riskAssessment.reasons.map((reason, idx) => (
                   <li key={idx}>{reason}</li>
@@ -213,7 +235,7 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
       </div>
 
       <div className="grid-2">
-        <div className="subcard">
+        <div className="subcard sub-services">
           <h3>Next Two Feasible Services from {transfer.station_code}</h3>
           {trip.next_services.length > 0 ? (
             <ul className="services-list">
@@ -237,7 +259,7 @@ export const JourneyDashboard: React.FC<JourneyDashboardProps> = ({
           )}
         </div>
 
-        <div className="subcard">
+        <div className="subcard sub-deadline">
           <h3>Decision Deadline</h3>
           {trip.decision_deadline ? (
             <>

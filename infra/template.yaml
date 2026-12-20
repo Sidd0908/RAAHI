@@ -185,6 +185,11 @@ Resources:
           Properties:
             Path: /api/risk
             Method: POST
+        AskRaahi:
+          Type: HttpApi
+          Properties:
+            Path: /api/assistant
+            Method: POST
 
   EvaluateTripsLogGroup:
     Type: AWS::Logs::LogGroup

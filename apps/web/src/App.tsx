@@ -1,3 +1,4 @@
+import { LogoMark } from "./components/Logo";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ApiError,
@@ -7,11 +8,27 @@ import {
   fetchTripAlerts,
   simulateTrip,
 } from "./api";
+import { AskRaahi } from "./components/AskRaahi";
+import { Skyline, Snow } from "./components/Decor";
+import { loadMotion, saveMotion, type MotionSettings } from "./utils/motion";
 import { AlertHistoryPanel } from "./components/AlertHistoryPanel";
 import { JourneyDashboard } from "./components/JourneyDashboard";
 import { JourneyForm } from "./components/JourneyForm";
+import { ModeBPlanner } from "./components/ModeBPlanner";
 import { SimulatorPanel } from "./components/SimulatorPanel";
 import { WhatIfRiskSlider } from "./components/WhatIfRiskSlider";
+import {
+  BackupsView,
+  HomeView,
+  HowView,
+  PageHead,
+  SettingsView,
+  Sidebar,
+  StatusHero,
+  WhatWeFound,
+  hhmm,
+  type ViewId,
+} from "./components/AppViews";
 import type {
   AlertRecord,
   CreateTripPayload,
@@ -39,7 +56,35 @@ export const App: React.FC = () => {
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
+  const [plannerMode, setPlannerMode] = useState<"mode_a" | "mode_b">("mode_a");
   const activeTripGenRef = useRef(0);
+  const [christmas, setChristmas] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("raahi.christmas") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [motion, setMotion] = useState<MotionSettings>(loadMotion);
+  const [view, setView] = useState<ViewId>("home");
+  const [alertFilter, setAlertFilter] = useState<"all" | "risk" | "clear" | "stopped">("all");
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = christmas ? "christmas" : "everyday";
+    try {
+      window.localStorage.setItem("raahi.christmas", christmas ? "1" : "0");
+    } catch {
+      /* private mode: ignore */
+    }
+  }, [christmas]);
+
+  useEffect(() => {
+    saveMotion(motion);
+    const b = document.body.classList;
+    b.toggle("no-train", !motion.train);
+    b.toggle("no-snow", !motion.snow);
+    b.toggle("reduce", motion.reduce);
+  }, [motion]);
 
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
@@ -114,6 +159,7 @@ export const App: React.FC = () => {
       const created = await createTrip(payload);
       if (reqGen === activeTripGenRef.current) {
         setTrip(created);
+        setView("trip");
         void loadAlerts(created.trip_id, reqGen);
       }
     } catch (err: unknown) {
@@ -199,28 +245,65 @@ export const App: React.FC = () => {
   }
 
   const timetableAvailable = health ? health.timetable.available : false;
+  const allAlerts = alerts ?? trip?.alerts ?? [];
+  const filteredAlerts = allAlerts.filter((a) => {
+    const text = `${a.kind ?? ""} ${a.subject ?? ""} ${a.message ?? ""}`.toLowerCase();
+    if (alertFilter === "risk") return String(a.level).toUpperCase() !== "GREEN";
+    if (alertFilter === "clear") return String(a.level).toUpperCase() === "GREEN";
+    if (alertFilter === "stopped") return /silent|stopped|no update|lost/.test(text);
+    return true;
+  });
+  const latestAlert = [...allAlerts].sort((x, y) => String(y.sent_at).localeCompare(String(x.sent_at)))[0];
+  const show = (v: ViewId) => (view === v ? "view on" : "view");
+  const statusPill = (
+    <div className="status-pill">
+      <span
+        className={`dot${healthLoading ? " off" : health ? (health.timetable.available ? "" : " bad") : " bad"}`}
+        aria-hidden="true"
+      />
+      {healthLoading ? (
+        <span>Checking backend...</span>
+      ) : health ? (
+        <span>
+          Timetable: {health.timetable.available ? `${health.timetable.train_count} trains ready` : "Unavailable"}
+        </span>
+      ) : (
+        <span>Backend offline</span>
+      )}
+    </div>
+  );
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div>
-          <h1>RAAHI — Fog Mode</h1>
-          <p className="muted">Railway Connection Risk &amp; Recovery (Person 2 P0 Demo)</p>
+    <div className="app">
+      {christmas && <Snow />}
+      <Sidebar
+        view={view}
+        alertCount={allAlerts.length}
+        christmas={christmas}
+        onChange={(v) => {
+          setView(v);
+        }}
+      />
+      <main className="content">
+        <div className="mobtop">
+          <LogoMark size={30} />
+          <span className="logo-name">RAAHI</span>
+          <span className="topbar-spacer" />
+          <button
+            type="button"
+            className="chip"
+            aria-label="Switch theme"
+            onClick={() => setChristmas(!christmas)}
+          >
+            {christmas ? "Midnight Express" : "Heritage Express"}
+          </button>
         </div>
-        <div className="status-pill">
-          {healthLoading ? (
-            <span>Checking backend...</span>
-          ) : health ? (
-            <span>
-              Timetable: {health.timetable.available ? `${health.timetable.train_count} trains ready` : "Unavailable"}
-            </span>
-          ) : (
-            <span>Backend offline</span>
-          )}
+        <div className="top-status">
+          <span className="chip chip-theme">{christmas ? "MIDNIGHT EXPRESS \u00B7 CHRISTMAS" : "HERITAGE EXPRESS \u00B7 EVERYDAY"}</span>
+          {statusPill}
         </div>
-      </header>
+        {christmas && <Skyline />}
 
-      <main className="main-stack">
         {isOffline && (
           <div role="status" className="banner banner-warn">
             Browser offline: UI shell is running locally, but backend API and AWS risk/alert services are unreachable.
@@ -228,8 +311,14 @@ export const App: React.FC = () => {
         )}
 
         {!healthLoading && !health && (
-          <div role="status" className="banner banner-error">
-            Backend API disconnected: could not reach the RAAHI server to load timetable readiness.
+          <div role="status" className="banner banner-error banner-retry">
+            <span>
+              Backend API disconnected: could not reach the RAAHI server to load timetable readiness.
+              {apiError && <small className="muted"> ({apiError})</small>}
+            </span>
+            <button type="button" className="btn-secondary" onClick={() => window.location.reload()}>
+              Retry
+            </button>
           </div>
         )}
 
@@ -247,61 +336,184 @@ export const App: React.FC = () => {
             </div>
           )}
 
-        {apiError && (
+        {apiError && (healthLoading || health) && (
           <div role="alert" className="banner banner-error">
             {apiError}
           </div>
         )}
 
-        <JourneyForm
-          loading={submitting}
-          timetableAvailable={healthLoading ? true : timetableAvailable}
-          onSubmit={handleCreateTrip}
-        />
+        {view === "home" && <HomeView trip={trip} alerts={alerts} onGo={setView} />}
 
-        {submitting && (
-          <section className="card" aria-busy="true">
-            <p>Validating both legs against the railway timetable...</p>
-          </section>
-        )}
+        {/* Add trip (always mounted so the planner keeps its state) */}
+        <section className={show("add")} aria-label="Add trip">
+          <PageHead title="Add a trip" sub="Tell us your two trains. We handle the rest." />
+          <div className="steps" aria-hidden="true">
+            <span className="d" />
+            <span className={submitting || trip ? "d" : ""} />
+            <span className={trip ? "d" : ""} />
+          </div>
+          <div className="grid-2 backups-grid">
+            <div className="main-stack">
+              <div className="mode-tabs" role="tablist" aria-label="Journey Planning Mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={plannerMode === "mode_a"}
+                  className={plannerMode === "mode_a" ? "btn-primary" : "btn-secondary"}
+                  onClick={() => setPlannerMode("mode_a")}
+                >
+                  Mode A: Manual Two-Leg
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={plannerMode === "mode_b"}
+                  className={plannerMode === "mode_b" ? "btn-primary" : "btn-secondary"}
+                  onClick={() => setPlannerMode("mode_b")}
+                >
+                  Mode B: Find Trains
+                </button>
+              </div>
 
-        {!submitting && !trip && (
-          <section className="card empty-state" aria-label="Empty State">
-            <h2>No Journey Selected</h2>
-            <p className="muted">
-              Enter Train A, Origin, Transfer, Train B, Destination, and Travel Date above to validate your connection and inspect recovery options.
-            </p>
-          </section>
-        )}
+              {plannerMode === "mode_a" ? (
+                <JourneyForm
+                  loading={submitting}
+                  timetableAvailable={healthLoading ? true : timetableAvailable}
+                  onSubmit={handleCreateTrip}
+                />
+              ) : (
+                <ModeBPlanner
+                  timetableAvailable={healthLoading ? true : timetableAvailable}
+                  isOffline={isOffline}
+                  submittingTrip={submitting}
+                  onSelectTwoLegCandidate={handleCreateTrip}
+                />
+              )}
 
-        {trip && (
-          <>
-            <JourneyDashboard
-              trip={trip}
-              refreshing={refreshing}
-              onRefresh={handleRefreshTrip}
-            />
-            <WhatIfRiskSlider trip={trip} isOffline={isOffline} />
-            <SimulatorPanel
-              key={trip.trip_id}
-              trip={trip}
-              busy={simulating}
-              onSimulate={handleSimulate}
-            />
-            <AlertHistoryPanel
-              trip={trip}
-              alerts={alerts}
-              loading={alertsLoading}
-              error={alertsError}
-              source={alertsSource}
-              integrationStatus={alertsIntegrationStatus}
-              message={alertsMessage}
-              isOffline={isOffline}
-              onRefreshAlerts={() => loadAlerts(trip.trip_id, activeTripGenRef.current)}
-            />
-          </>
-        )}
+              {submitting && (
+                <section className="card" aria-busy="true">
+                  <p>Validating both legs against the railway timetable...</p>
+                </section>
+              )}
+
+              {!submitting && !trip && (
+                <section className="card empty-state" aria-label="Empty State">
+                  <h2>No Journey Selected</h2>
+                  <p className="muted">
+                    Enter Train A, Origin, Transfer, Train B, Destination, and Travel Date above to validate your connection and inspect recovery options.
+                  </p>
+                </section>
+              )}
+            </div>
+            <WhatWeFound trip={trip} />
+          </div>
+        </section>
+
+        {/* Trip status */}
+        <section className={show("trip")} aria-label="Trip status">
+          {trip ? (
+            <>
+              <PageHead
+                kicker={`Your trip · ${trip.itinerary.travel_date}`}
+                title={`${trip.itinerary.leg_a.origin_name} → ${trip.itinerary.transfer.station_name} → ${trip.itinerary.leg_b.destination_name}`}
+                sub="2 trains, 1 change"
+                right={<span className="chip">● Watching · every 15 min</span>}
+              />
+              <StatusHero trip={trip} />
+              <div className="main-stack">
+                <JourneyDashboard trip={trip} refreshing={refreshing} onRefresh={handleRefreshTrip} />
+                <WhatIfRiskSlider trip={trip} isOffline={isOffline} />
+                <SimulatorPanel key={trip.trip_id} trip={trip} busy={simulating} onSimulate={handleSimulate} />
+              </div>
+            </>
+          ) : (
+            <>
+              <PageHead title="Trip status" sub="Your connection, watched." />
+              <section className="card empty-state">
+                <h2>No trip yet</h2>
+                <p className="muted">Add your two trains first, then this page fills in from your trip.</p>
+                <button type="button" className="btn-primary" onClick={() => setView("add")}>
+                  Add a trip
+                </button>
+              </section>
+            </>
+          )}
+        </section>
+
+        {/* Alerts */}
+        <section className={show("alerts")} aria-label="Alerts">
+          <PageHead title="Alerts" sub="We email you only when the risk goes up." />
+          {trip ? (
+            <>
+              <div className="seg seg-live" role="group" aria-label="Filter alerts">
+                {(
+                  [
+                    ["all", "All"],
+                    ["risk", "Risk alerts"],
+                    ["clear", "All clear"],
+                    ["stopped", "Updates stopped"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button key={id} type="button" className={alertFilter === id ? "on" : ""} onClick={() => setAlertFilter(id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid-2 backups-grid">
+                <AlertHistoryPanel
+                  trip={trip}
+                  alerts={filteredAlerts}
+                  loading={alertsLoading}
+                  error={alertsError}
+                  source={alertsSource}
+                  integrationStatus={alertsIntegrationStatus}
+                  message={alertsMessage}
+                  isOffline={isOffline}
+                  filteredOutCount={allAlerts.length - filteredAlerts.length}
+                  onRefreshAlerts={() => loadAlerts(trip.trip_id, activeTripGenRef.current)}
+                />
+                <section className="card">
+                  <h3 className="card-title">What the email looks like</h3>
+                  <p className="muted sub">Plain words, one action</p>
+                  <div className="email">
+                    <div className="email-h">
+                      From RAAHI · Subject: {latestAlert?.subject ?? `Your ${trip.itinerary.transfer.station_name} connection`}
+                    </div>
+                    <div className="email-b">
+                      <p>{latestAlert?.message ?? "Emails go out when the risk goes up, with the backup train and the time to decide by."}</p>
+                      {trip.decision_deadline && (
+                        <p>
+                          Decide by <b>{hhmm(trip.decision_deadline)}</b>.
+                        </p>
+                      )}
+                      <div className="tiny">Decision support only. RAAHI does not book or confirm seats.</div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </>
+          ) : (
+            <section className="card empty-state">
+              <h2>No alerts yet</h2>
+              <p className="muted">Add a trip first. Alerts for it show up here.</p>
+              <button type="button" className="btn-primary" onClick={() => setView("add")}>
+                Add a trip
+              </button>
+            </section>
+          )}
+        </section>
+
+        {view === "backups" && <BackupsView trip={trip} onGoAdd={() => setView("add")} />}
+        {view === "how" && <HowView />}
+        {view === "settings" && <SettingsView
+            trip={trip}
+            christmas={christmas}
+            onChristmas={setChristmas}
+            motion={motion}
+            onMotion={(k, v) => setMotion((m) => ({ ...m, [k]: v }))}
+          />}
       </main>
+      <AskRaahi tripId={trip?.trip_id ?? null} isOffline={isOffline} />
     </div>
   );
 };

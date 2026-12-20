@@ -2,6 +2,8 @@ import type {
   AlertHistoryResponse,
   CreateTripPayload,
   HealthResponse,
+  PlanJourneysPayload,
+  PlanJourneysResponse,
   RiskApiRequest,
   RiskApiResponse,
   SimulateResponse,
@@ -163,6 +165,13 @@ export function fetchTripAlerts(tripId: string): Promise<AlertHistoryResponse> {
     getAlertsApiBaseUrl(),
     `/api/trips/${encodeURIComponent(tripId)}/alerts`,
   );
+}
+
+export function planJourneys(payload: PlanJourneysPayload): Promise<PlanJourneysResponse> {
+  return requestJson<PlanJourneysResponse>("/api/journeys/plan", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function evaluateWhatIfRisk(

@@ -89,6 +89,8 @@ export interface RiskConfidence {
   text: string;
 }
 
+export type RiskLabel = "GREEN" | "YELLOW" | "ORANGE" | "RED";
+
 export interface RiskAssessment {
   transfer_id: string;
   data_age_min: number | null;
@@ -100,7 +102,7 @@ export interface RiskAssessment {
   sample_count_n: number | null;
   quantiles: Record<string, Record<string, number>>;
   fallback_level: string | null;
-  risk_label: "GREEN" | "YELLOW" | "ORANGE" | "RED";
+  risk_label: RiskLabel;
   reasons: string[];
   assumptions: Record<string, unknown>;
   scenario_applied: boolean;
@@ -253,6 +255,7 @@ export interface CreateTripPayload {
   transfer_type: string;
   custom_buffer?: BufferProfile;
   allow_next_day_transfer?: boolean;
+  b_departure_date?: string;
 }
 
 export interface RiskApiTransferInput {
@@ -289,4 +292,84 @@ export interface RiskApiResponse {
     status_source: string;
     buffer_profile: BufferProfile;
   };
+}
+
+export type BufferReliability = "direct" | "comfortable" | "moderate" | "tight";
+
+export interface PlannedLeg {
+  train_number: string;
+  train_name: string;
+  series_key: string;
+  origin_station: string;
+  origin_name: string;
+  destination_station: string;
+  destination_name: string;
+  origin_travel_date: string;
+  scheduled_departure: string;
+  scheduled_arrival: string;
+  duration_min: number;
+  origin_stop_seq: number;
+  destination_stop_seq: number;
+  distance_km: number;
+}
+
+export interface PlannedTransfer {
+  transfer_id: string;
+  station_code: string;
+  station_name: string;
+  arriving_train: string;
+  departing_train: string;
+  scheduled_arrival: string;
+  scheduled_departure: string;
+  transfer_duration_min: number;
+  transfer_type: string;
+  buffer_profile: BufferProfile;
+  slack_above_min_min: number;
+  buffer_reliability: Exclude<BufferReliability, "direct">;
+}
+
+export interface PlannedJourneyCandidate {
+  candidate_id: string;
+  rank: number;
+  travel_date: string;
+  origin_station: string;
+  destination_station: string;
+  departure_time: string;
+  arrival_time: string;
+  total_duration_min: number;
+  transfer_count: number;
+  legs: PlannedLeg[];
+  transfers: PlannedTransfer[];
+  min_buffer_slack_min: number | null;
+  buffer_reliability: BufferReliability;
+  ranking_score: number;
+  monitoring_eligible: boolean;
+  monitoring_reason: string;
+  handoff_payload: CreateTripPayload | null;
+}
+
+export interface PlanJourneysPayload {
+  origin_station: string;
+  destination_station: string;
+  travel_date: string;
+  departure_after?: string;
+  max_transfers?: number;
+  transfer_type?: string;
+  custom_buffer?: BufferProfile;
+  max_results?: number;
+}
+
+export interface PlanJourneysResponse {
+  origin_station: string;
+  origin_name: string;
+  destination_station: string;
+  destination_name: string;
+  travel_date: string;
+  departure_after: string;
+  max_transfers: number;
+  transfer_type: string;
+  buffer_profile: BufferProfile;
+  count: number;
+  candidates: PlannedJourneyCandidate[];
+  message: string;
 }

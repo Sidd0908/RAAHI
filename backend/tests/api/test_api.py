@@ -717,6 +717,86 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(bad_now_get.status_code, 400)
         self.assertEqual(bad_now_get.body["error"], "INVALID_TIMESTAMP")
 
+    def test_post_journeys_plan_mode_b_and_validation(self) -> None:
+        svc = _make_sample_service()
+
+        bad_missing = dispatch_request(
+            "POST",
+            "/api/journeys/plan",
+            body=json.dumps({"origin_station": "HWH"}),
+            service=svc,
+        )
+        self.assertEqual(bad_missing.status_code, 400)
+        self.assertEqual(bad_missing.body["error"], "MISSING_FIELDS")
+
+        bad_type = dispatch_request(
+            "POST",
+            "/api/journeys/plan",
+            body=json.dumps(
+                {
+                    "origin_station": "HWH",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                    "max_transfers": "2",
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(bad_type.status_code, 400)
+        self.assertEqual(bad_type.body["error"], "INVALID_FIELD_TYPE")
+
+        bad_transfers = dispatch_request(
+            "POST",
+            "/api/journeys/plan",
+            body=json.dumps(
+                {
+                    "origin_station": "HWH",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                    "max_transfers": 3,
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(bad_transfers.status_code, 422)
+        self.assertEqual(bad_transfers.body["error"], "INVALID_MAX_TRANSFERS")
+
+        planned = dispatch_request(
+            "POST",
+            "/api/journeys/plan",
+            body=json.dumps(
+                {
+                    "origin_station": "HWH",
+                    "destination_station": "DLI",
+                    "travel_date": "2026-12-18",
+                    "max_transfers": 2,
+                    "transfer_type": "different_platform",
+                }
+            ),
+            service=svc,
+        )
+        self.assertEqual(planned.status_code, 200)
+        self.assertGreaterEqual(planned.body["count"], 1)
+        cand = planned.body["candidates"][0]
+        self.assertTrue(cand["monitoring_eligible"])
+        self.assertEqual(cand["transfer_count"], 1)
+        self.assertIsNotNone(cand["handoff_payload"])
+
+        # Candidate two-leg handoff creates a valid tracked trip via existing POST /api/trips
+        created = dispatch_request(
+            "POST",
+            "/api/trips",
+            body=json.dumps(cand["handoff_payload"]),
+            service=svc,
+        )
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.body["itinerary"]["leg_a"]["train_number"], "13009")
+        self.assertEqual(created.body["itinerary"]["leg_b"]["train_number"], "14205")
+
+        # Planning must remain read-only; no trips created unless explicitly posted to /api/trips
+        listed = dispatch_request("GET", "/api/trips", service=svc)
+        self.assertEqual(listed.body["count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
