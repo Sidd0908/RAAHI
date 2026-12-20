@@ -1,0 +1,40 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  RAAHI public website on AWS Amplify Hosting (HTTPS on an amplifyapp.com link). The built apps/web
+  files are uploaded as a manual deployment (infra/README.md "Public website"); no Git connection,
+  no build on AWS. Separate from the raahi-<stage> API stack, so it can be removed on its own.
+  web-cloudfront.yaml is the S3 + CloudFront alternative, for when the account is verified for CloudFront.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, demo]
+
+Resources:
+  SiteApp:
+    Type: AWS::Amplify::App
+    Properties:
+      Name: !Sub raahi-${Stage}-web
+      Description: RAAHI web app (Fog Mode)
+      Platform: WEB
+      # Single-page app: any path that is not a file loads index.html.
+      CustomRules:
+        - Source: "</^[^.]+$|\\.(?!(css|gif|ico|jpg|jpeg|js|png|txt|svg|woff|woff2|ttf|map|json|webp|webmanifest)$)([^.]+$)/>"
+          Target: /index.html
+          Status: "200"
+
+  SiteBranch:
+    Type: AWS::Amplify::Branch
+    Properties:
+      AppId: !GetAtt SiteApp.AppId
+      BranchName: main
+      Stage: PRODUCTION
+      EnableAutoBuild: false
+
+Outputs:
+  SiteUrl:
+    Description: The public link.
+    Value: !Sub https://main.${SiteApp.DefaultDomain}
+  AppId:
+    Value: !GetAtt SiteApp.AppId

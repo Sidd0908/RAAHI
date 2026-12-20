@@ -104,3 +104,43 @@ The `evaluate-trips` function gets only the calls its code makes (see `template.
 | SSM `/raahi/<stage>/railradar-*` | GetParameter | RailRadar key (SecureString with the AWS-managed `aws/ssm` key, so no KMS grant is needed) |
 
 Removed compared with the earlier SAM policy templates: Scan, BatchGet/BatchWrite, DeleteItem on FogTrips and FogStatusEvents, PutItem on FogTrips (trips are written by Person 2's API, not this function), table describe calls, S3 ListBucket and reads outside the artifacts prefix, and GetParameters/GetParametersByPath on SSM. If a call ever fails with AccessDenied after a deploy, the CloudWatch log names the action. Add exactly that action, never a wildcard.
+
+## Public website
+
+Live link: the `SiteUrl` output of the `raahi-dev-web` stack (https://main.d2jtldl3o0f5xb.amplifyapp.com).
+
+Two parts: the web app's API in the `raahi-<stage>` stack (`WebApiFunction`, `handlers/api.py`,
+Person 2's `raahi.api` unchanged, on the same API address), and the static site on AWS Amplify
+Hosting (`infra/web.yaml`). `infra/web-cloudfront.yaml` is the S3 + CloudFront version; this
+account was refused CloudFront on 20 Dec 2026 ("account must be verified"), so it is unused.
+
+Public-site safety (templates and `backend/handlers/api.py`):
+- Alert emails go only to trips whose email is the stack's `AlertEmail` (`ALERT_EMAIL_ALLOWLIST`);
+  every other trip's alerts stay in its alert history in the app (`delivery_status` `in_app`).
+- At most `MAX_ACTIVE_TRIPS` (30) active trips; more gets HTTP 429. Each web trip gets a DynamoDB
+  `ttl` and is deleted `TRIP_TTL_HOURS` (24) after creation.
+- API Gateway throttling: 20 requests/s, bursts of 40, across the API.
+- A 5-minute EventBridge warm-up keeps one web-api container loaded (a cold start takes ~10 s).
+- Web trips run on the simulator clock, so they never poll the live feed.
+- The web-api function has no SNS or delete permissions.
+
+Steps (PowerShell, repo root, `aws login` first):
+
+```powershell
+# 1. Timetable files the web API reads (not in git: data/raw)
+aws s3 cp data/raw/Indian-Railway-Network-and-Delays/train_routes_Sep2024.csv s3://<ArtifactsBucket>/timetable/
+aws s3 cp data/raw/Indian-Railway-Network-and-Delays/stations_zones_mapping.json s3://<ArtifactsBucket>/timetable/
+# 2. API stack
+cd infra; sam build; sam deploy --parameter-overrides Stage=dev AlertEmail=<address>
+# 3. Site stack (Amplify app + main branch)
+aws cloudformation deploy --stack-name raahi-dev-web --template-file web.yaml
+# 4. Build against the API (ApiBaseUrl output), zip with forward-slash paths, deploy
+cd ../apps/web; $env:VITE_API_BASE_URL="<ApiBaseUrl>"; npm run build
+python -c "import shutil; shutil.make_archive('site','zip','dist')"
+$d = aws amplify create-deployment --app-id <AppId> --branch-name main --output json | ConvertFrom-Json
+curl.exe -X PUT -H "Content-Type: application/zip" --upload-file site.zip $d.zipUploadUrl
+aws amplify start-deployment --app-id <AppId> --branch-name main --job-id $d.jobId
+```
+
+Do not zip with PowerShell's `Compress-Archive`: it stores `assets\x.js` paths and the site loads blank.
+Rollback: `docs/ROLLBACK.md`.

@@ -37,6 +37,9 @@ from raahi.intelligence.risk import assess_transfer
 from raahi.intelligence.trip_store import StoredTrip, TripStore, sort_key_time
 
 # publish(subject, message, attributes) -> message id; raises on failure
+# email_ok(trip) -> whether this trip's alerts may be emailed. None: every trip may. When it says no,
+# the alert is still decided and kept in the alert history ("in_app"), but nothing is published.
+# On a public site this stops strangers' trips from emailing the project owner's inbox.
 Publisher = Callable[[str, str, dict], str]
 
 logger = logging.getLogger(__name__)
@@ -71,7 +74,8 @@ def load_distributions_from_s3(s3: Any, bucket: str, prefix: str = "") -> DelayD
 
 def evaluate_trip(store: TripStore, item: dict, distributions: DelayDistributions | None,
                   wall_now: datetime, publish: Publisher | None = None,
-                  alert_cfg: AlertConfig = DEFAULT_ALERT_CONFIG) -> tuple[str | None, str | None, str | None]:
+                  alert_cfg: AlertConfig = DEFAULT_ALERT_CONFIG,
+                  email_ok: Callable[[StoredTrip], bool] | None = None) -> tuple[str | None, str | None, str | None]:
     """Assess one trip item, write the result and apply the alert policy.
     Returns (risk_label, error, alert_outcome)."""
     trip_id = item.get("trip_id", {}).get("S", "?")
@@ -93,7 +97,7 @@ def evaluate_trip(store: TripStore, item: dict, distributions: DelayDistribution
     outcome = None
     if store.alerts_table:
         try:
-            outcome = apply_alert_policy(store, trip, a, now, wall_now, publish, alert_cfg)
+            outcome = apply_alert_policy(store, trip, a, now, wall_now, publish, alert_cfg, email_ok)
         except Exception as exc:  # the assessment is stored; the alert retries next tick
             outcome = "error"
             logger.exception(json.dumps({"event": "alert_error", "trip_id": trip.trip_id,
@@ -120,9 +124,10 @@ def _is_conflict(exc: Exception) -> bool:
 
 
 def apply_alert_policy(store: TripStore, trip: StoredTrip, a: dict, now: str, wall_now: datetime,
-                       publish: Publisher | None, cfg: AlertConfig = DEFAULT_ALERT_CONFIG) -> str:
+                       publish: Publisher | None, cfg: AlertConfig = DEFAULT_ALERT_CONFIG,
+                       email_ok: Callable[[StoredTrip], bool] | None = None) -> str:
     """Run decide_alert for one assessed trip and carry out its decision.
-    Returns sent, failed, conflict, quiet or disabled."""
+    Returns sent, failed, conflict, quiet, in_app or disabled."""
     transfer = trip.transfer()
     old = replace(AlertState.from_dict(trip.alert_state), version=trip.alert_version)
     recovery = plan_recovery(trip.recovery_candidates, expected_arrival(transfer, a),
@@ -131,7 +136,8 @@ def apply_alert_policy(store: TripStore, trip: StoredTrip, a: dict, now: str, wa
     d = decision.to_dict()
     log = {"event": "alert_decision", "trip_id": trip.trip_id, "level": decision.level, "send": decision.send,
            "kind": decision.kind, "reason": decision.reason, "dedupe_key": decision.dedupe_key}
-    if decision.send and publish is None:
+    in_app = decision.send and email_ok is not None and not email_ok(trip)
+    if decision.send and publish is None and not in_app:
         logger.info(json.dumps({**log, "result": "disabled"}))
         return "disabled"                      # no publisher: decide only, keep state so it sends later
     try:
@@ -144,6 +150,10 @@ def apply_alert_policy(store: TripStore, trip: StoredTrip, a: dict, now: str, wa
     if not decision.send:
         logger.info(json.dumps({**log, "result": "quiet"}))
         return "quiet"
+    if in_app:                                 # shown in the app's alert history, not emailed
+        _put_alert_logged(store, trip.trip_id, wall_now, d, a, "in_app", log)
+        logger.info(json.dumps({**log, "result": "in_app"}))
+        return "in_app"
     try:
         message_id = publish(decision.subject, decision.message,
                              {"trip_id": trip.trip_id, "level": decision.level, "kind": decision.kind,
@@ -178,7 +188,8 @@ def _put_alert_logged(store: TripStore, trip_id: str, wall_now: datetime, d: dic
 
 def evaluate_trips(store: TripStore, distributions: DelayDistributions | None, wall_now: datetime,
                    items: Iterable[dict] | None = None, publish: Publisher | None = None,
-                   alert_cfg: AlertConfig = DEFAULT_ALERT_CONFIG) -> EvaluationSummary:
+                   alert_cfg: AlertConfig = DEFAULT_ALERT_CONFIG,
+                   email_ok: Callable[[StoredTrip], bool] | None = None) -> EvaluationSummary:
     """Evaluate the given trip items, or every ACTIVE trip when ``items`` is None."""
     summary = EvaluationSummary(evaluated_at=sort_key_time(wall_now))
     for item in (store.active_trips() if items is None else items):
@@ -189,7 +200,7 @@ def evaluate_trips(store: TripStore, distributions: DelayDistributions | None, w
             except Exception as exc:   # keep going; evaluate_trip reports what is missing
                 logger.warning(json.dumps({"event": "get_trip_failed", "trip_id": item["trip_id"]["S"],
                                            "error": f"{type(exc).__name__}: {exc}"}))
-        label, err, alert = evaluate_trip(store, item, distributions, wall_now, publish, alert_cfg)
+        label, err, alert = evaluate_trip(store, item, distributions, wall_now, publish, alert_cfg, email_ok)
         if alert:
             summary.alerts[alert] = summary.alerts.get(alert, 0) + 1
         if err:
@@ -203,11 +214,12 @@ def evaluate_trips(store: TripStore, distributions: DelayDistributions | None, w
 
 def evaluate_one(store: TripStore, trip_id: str, distributions: DelayDistributions | None,
                  wall_now: datetime, publish: Publisher | None = None,
-                 alert_cfg: AlertConfig = DEFAULT_ALERT_CONFIG) -> EvaluationSummary:
+                 alert_cfg: AlertConfig = DEFAULT_ALERT_CONFIG,
+                 email_ok: Callable[[StoredTrip], bool] | None = None) -> EvaluationSummary:
     """Evaluate a single trip now (used by the DisruptionInjected event)."""
     item = store.get_trip(trip_id)
     return evaluate_trips(store, distributions, wall_now, items=[item] if item else [], publish=publish,
-                          alert_cfg=alert_cfg)
+                          alert_cfg=alert_cfg, email_ok=email_ok)
 
 
 class CachedDistributions:

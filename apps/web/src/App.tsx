@@ -100,7 +100,19 @@ export const App: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     setHealthLoading(true);
-    fetchHealth()
+    // The AWS API can take several seconds to load its data on a cold start, so a first
+    // timeout or server error is retried twice before the page shows the backend as offline.
+    const fetchHealthWithRetry = async (attemptsLeft = 2): Promise<Awaited<ReturnType<typeof fetchHealth>>> => {
+      try {
+        return await fetchHealth();
+      } catch (err) {
+        const coldStart = err instanceof ApiError && (err.code === "TIMEOUT" || err.status >= 500);
+        if (cancelled || attemptsLeft <= 0 || !coldStart) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        return fetchHealthWithRetry(attemptsLeft - 1);
+      }
+    };
+    fetchHealthWithRetry()
       .then((res) => {
         if (!cancelled) {
           setHealth(res);
